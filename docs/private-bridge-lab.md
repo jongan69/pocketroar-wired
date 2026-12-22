@@ -60,9 +60,9 @@ Pre-grant UVC permission using the local preview setup before the physical case.
 
 The private-lab Activity can choose a **full-screen recovery image** separately from the normal corner overlay. Both use the Android document picker, but the recovery import accepts only JPEG and static PNG, caps the actual bytes read at 6 MiB and pixel/side limits before decode, rejects animated PNG chunks, and atomically stores a normalized 1280×720 JPEG in app-private no-backup storage. No persisted URI grant, broad storage permission, provider file path, original metadata, or network permission is added. The renderer reuses one normalized bitmap without decoding or allocating each frame. “Use built-in recovery slate” removes the private copy. Corrupt/missing data uses the built-in slate. This is a flattened static composition; an existing stream-wide corner graphic can still render over it, and EXIF orientation and animation are not retained. Provider I/O is off the UI thread but the document provider controls responsiveness.
 
-The option is available only for the debug private destination with no open publisher, and the image is injected only if the existing private-lab camera recovery gate is armed. The GL/RTMP bridge instrumentation still uses its own synthetic markers; this config is not plugged into the one-output real-UVC replacement experiment yet. Verify the private Activity results and inspect the receiver capture before considering the whole experience ready.
+The option is available only for the debug private destination with no open publisher, and the image is injected only if the existing private-lab camera recovery gate is armed. The marker receiver tests still use synthetic images; the opted-in Activity passes this chosen graphic to its stable compositor. Verify the private Activity results and inspect the receiver capture before considering the whole experience ready.
 
-Privacy default: entering recovery mutes the physical microphone; successful camera return does **not** unmute it. In the private Activity, “Resume microphone” is an explicit action after camera return and is shown only if recovery had muted a previously unmuted physical source. It does not appear for synthetic lab input, during the slate, in public streams, after Stop, or in release. This action uses the active audio route; it does not promise that it is the built-in phone mic. Keeping the mic open under the slate is not enabled. A future opt-in requires a microphone implementation with route identity/verification and route monitoring across UVC changes; the current RootEncoder wrapper exposes mute/unmute but no public AudioRecord route/session handle. Unknown or changed route must fail muted. No real microphone, camera, receiver, image-picker interaction, or persisted-data lifecycle was tested on a device for this change.
+Privacy default: in opted-in private camera sessions, the existing RootEncoder microphone starts muted. The operator explicitly selects “Resume microphone” after the first camera is live or after a restored camera is visible. New PCM is zeroed by a thread-safe pre-encoder gate before slate is drawn; a camera return does not reopen the gate. The button does not appear for synthetic lab input, during the slate, in public streams, after Stop, or in release. It opens the SDK’s active audio route, not a verified built-in phone mic. Already queued encoded audio is outside this PCM gate; receiver-side A/V and privacy evidence is required before claiming a quiet transition on a real device. Keeping the mic open under the slate is not enabled. The test-only owned recorder below is not used by the Activity.
 
 ## Owned phone audio route experiment (test APK only, not selectable)
 
@@ -71,7 +71,7 @@ The pinned [RootEncoder 2.8.2 MicrophoneSource](https://github.com/pedroSG94/Roo
 The instrumentation-only adapter owns the recorder and can be supplied **once when constructing** the private-lab RootEncoder publisher. It owns no AAC encoder; the normal RootEncoder AudioSource PCM callback continues feeding the same encoder for verified audio and silence. It is not wired to any Activity, settings, USB fixture or instrumentation method that calls start. It only accepts the exact fixed loopback fixture endpoint, is absent from application APKs, and starts forwarding silence. Real PCM would additionally require an explicit user action, one verified built-in microphone route before/after the read on the actual recorder, and evidence that one input buffer's worth of frames has drained on the now-stable route. Unknown/external/ambiguous routes, any routing-change callback, manual mute or Stop latch silence; observing the prior device return never unmutes. Camera loss preserves authorization only if the separately requested mic-on-slate option is true and the current route still verifies. No source swap is involved when camera video changes.
 
 This does not prove instantaneous downstream muting: Android delivers route notifications asynchronously, HAL buffers can straddle route changes, and previously handed-off PCM may still be in RootEncoder's encoder or sender queue. The adapter discards the current block when either observed guard fails, zeros following frames, requires a stable-buffer drain before any *new explicit* enable, and does not inspect or log audio content. Physical qualification must place distinguishable signals near the phone and USB/Bluetooth mic during a private capture, verify the phone-only signal and the size of the mute-to-receiver tail, check user mute/Stop and permission loss, and inspect AAC PTS/continuity over a long switch test. Also measure CPU and partial reads; the simple fixed 10 ms nonblocking reads intentionally substitute silence on short reads and are not a production-quality latency guarantee. If any external pulse reaches the fixture output or the route API is unreliable on a target phone, keep this feature disabled there. No microphone, device, receiver or relay was run for this implementation.
-### Reusable compositor (not wired to the Activity)
+### Opt-in private Activity with one compositor
 
 `StableCameraCompositor.privateLab(...)` is a debug/private-Wi-Fi-only RootEncoder
 video source. It starts on an opaque, clocked slate (the selected image, if
@@ -92,14 +92,25 @@ explicit selected graphic through the real private factory and SilenceAudioSourc
 and checks that the same source continues publishing on the private receiver.
 The markers and empty input modes are not available from the real factory.
 
-This does **not** enable hot-swap in MainActivity. Integration still needs a
-single private-only route from preview through Stop, audio held safely **before**
-the first slate frame with no automatic mic resume, and the existing overall
-recovery deadline/explicit model selection. The Activity must never route a
-compositor session to any public destination. Actual handset/receiver
-validation must still cover Sony and DJI output crops/colors, device detach
-and stalls, deliberate swaps in each direction, selected slate pixels,
-continuous decoded output and timestamps, and no capture or publisher revival
-after Stop. An in-flight EGL swap cannot be cancelled; an overdue swap never
-signals ready, and the next submitted output is slate. An output EGL failure
-is terminal, rather than silently rebuilding the active publisher.
+To use this experimental Activity path, pick **Private Wi-Fi lab**, leave synthetic
+video off, select **Overlay off** so the full-screen slate is not obscured, and
+explicitly check **Keep stream open during camera loss or swap** before
+**Connect source**. The opt-in defaults off; only this debug route uses the
+compositor from its first preview frame. Changing provider while it owns the
+preview is prohibited; press Stop to choose another destination. Start is
+accepted only after a real rendered UVC frame. On loss the existing publisher
+holds the selected graphic for the configured interval. Automatic recovery
+accepts only the last camera model. A deliberate **Switch camera** requires
+observing the old model absent, and accepts only one connected UVC camera.
+The Activity does not restart the ingest, and Stop, preview surface destruction,
+foreground exit, deadline, or terminal video/ingest failure invalidate the
+session and prevent late callbacks from reopening it.
+
+Actual handset/receiver validation must still cover Sony and DJI output
+crops/colors, device detach and stalls, deliberate swaps in each direction,
+selected slate pixels, continuous decoded output and timestamps, PCM/mute
+ordering at the receiver, and no capture or publisher revival after Stop.
+An in-flight EGL swap cannot be cancelled; an overdue swap never signals
+ready, and the next submitted output is slate. An output EGL failure is
+terminal, rather than silently rebuilding the active publisher. The public
+and release routes keep their existing camera sources and stop on loss.

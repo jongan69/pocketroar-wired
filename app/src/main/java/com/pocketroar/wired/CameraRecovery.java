@@ -33,6 +33,11 @@ final class CameraRecovery {
         // A deliberate swap allows a different model or a detached/replugged one.
         return manualSwitch ? !original.equals(candidate) || sawDetach : original.equals(candidate);
     }
+    static boolean canStagePrivateRecovery(Identity original, Identity candidate,
+                                           boolean manualSwitch, boolean sawDetach) {
+        // For a deliberate swap, don't reopen any model until a scan sees the old model absent.
+        return (!manualSwitch || sawDetach) && canSelect(original, candidate, manualSwitch, sawDetach);
+    }
     static boolean expired(long now, long deadline) { return now >= deadline; }
     private CameraRecovery() {}
 }

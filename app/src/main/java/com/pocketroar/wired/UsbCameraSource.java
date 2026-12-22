@@ -58,6 +58,14 @@ final class UsbCameraSource extends VideoSource {
         return found;
     }
 
+    static boolean cameraModelAbsent(Context context, CameraRecovery.Identity model) {
+        UsbManager manager = context.getSystemService(UsbManager.class);
+        if (manager == null || model == null) return false;
+        for (UsbDevice device : manager.getDeviceList().values())
+            if (videoCamera(device) && model.matches(device.getVendorId(), device.getProductId())) return false;
+        return true;
+    }
+
     static String inspect(Context context) {
         UsbManager manager = context.getSystemService(UsbManager.class);
         if (manager == null || !context.getPackageManager().hasSystemFeature("android.hardware.usb.host"))

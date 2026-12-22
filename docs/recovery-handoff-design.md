@@ -1,5 +1,10 @@
 # Recovery handoff: one live producer, staged camera attachment
 
+This document records the pre-compositor design and the original failure.
+The experimental private Activity now uses the stable compositor documented
+in [private-bridge-lab.md](private-bridge-lab.md); no public or release route
+uses camera hot-swap. Private audio always requires explicit resume.
+
 Design for the experimental camera-recovery branch at `f510100`. The standalone `RecoveryHandoffGate` in the isolated design worktree is an executable policy model only; it is not part of this recovery PR. This document does not implement the bridge. Do not enable this for public streams until the private synthetic and physical acceptance tests are complete.
 
 ## Why the current candidate fails

@@ -44,4 +44,15 @@ public class CameraRecoveryTest {
         assertFalse(CameraRecovery.expired(59_999,60_000));
         assertTrue(CameraRecovery.expired(60_000,60_000));
     }
+    @Test public void privateSwitchRequiresOldModelAbsentAndAutomaticRecoveryKeepsIdentity() {
+        var sony = new CameraRecovery.Identity(1, 2);
+        var dji = new CameraRecovery.Identity(3, 4);
+        assertFalse(CameraRecovery.canStagePrivateRecovery(sony, dji, true, false));
+        assertFalse(CameraRecovery.canStagePrivateRecovery(sony, sony, true, false));
+        assertTrue(CameraRecovery.canStagePrivateRecovery(sony, dji, true, true));
+        assertTrue(CameraRecovery.canStagePrivateRecovery(sony, sony, true, true));
+        assertTrue(CameraRecovery.canStagePrivateRecovery(sony, sony, false, false));
+        assertFalse(CameraRecovery.canStagePrivateRecovery(sony, dji, false, true));
+        assertFalse(CameraRecovery.canStagePrivateRecovery(sony, null, true, true));
+    }
 }

@@ -45,29 +45,32 @@ final class StableCameraCompositor extends VideoSource {
     private final Bitmap slate;
     private final Handler callbacks;
     private final Observer observer;
+    private final LabRecoveryAudioGate audioGate;
     private final boolean fixtureMode;
     private volatile Worker worker;
     private Worker retiringWorker;
 
-    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer, boolean fixtureMode) {
+    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer,
+                                   LabRecoveryAudioGate audioGate, boolean fixtureMode) {
         this.slate = slate;
         this.callbacks = callbacks;
         this.observer = observer;
+        this.audioGate = audioGate;
         this.fixtureMode = fixtureMode;
     }
 
     static StableCameraCompositor privateLab(StreamPolicy.Mode destination, Bitmap slate,
-                                             Handler callbacks, Observer observer) {
+                                             Handler callbacks, Observer observer, LabRecoveryAudioGate audioGate) {
         if (!BuildConfig.DEBUG || !BuildConfig.WIRED_DEBUG_MODE || destination != StreamPolicy.Mode.LAB)
             throw new IllegalArgumentException("Stable camera composition is private-lab only");
         return new StableCameraCompositor(slate, Objects.requireNonNull(callbacks),
-            Objects.requireNonNull(observer), false);
+            Objects.requireNonNull(observer), Objects.requireNonNull(audioGate), false);
     }
 
     static StableCameraCompositor fixture() {
         if (!BuildConfig.DEBUG || !BuildConfig.WIRED_DEBUG_MODE)
             throw new IllegalStateException("Requires a private debug lab");
-        return new StableCameraCompositor(null, null, null, true);
+        return new StableCameraCompositor(null, null, null, null, true);
     }
 
     private volatile Phase presented;
@@ -169,6 +172,7 @@ final class StableCameraCompositor extends VideoSource {
         Worker current = worker;
         if (current == null) return;
         worker = null;
+        if (audioGate != null) audioGate.stop();
         retiringWorker = current;
         current.handler.removeCallbacksAndMessages(null);
         current.handler.post(current::cleanup);
@@ -320,6 +324,7 @@ final class StableCameraCompositor extends VideoSource {
         }
 
         void retireCandidate(String reason) {
+            if (audioGate != null) audioGate.beforeSlate();
             ++candidateEpoch;
             candidatePending = false;
             pendingInput = inputOutstanding = inputReady = false;
@@ -420,7 +425,10 @@ final class StableCameraCompositor extends VideoSource {
                 }
                 if (presented != frame) {
                     phaseFrames = 0;
-                    if (frame == Phase.REPLACEMENT) firstReplacementFrames++;
+                    if (frame == Phase.REPLACEMENT) {
+                        firstReplacementFrames++;
+                        if (audioGate != null) audioGate.cameraShown();
+                    }
                     presented = frame;
                     if (frame == Phase.SLATE) notifyPresented(null);
                     else if (frame == Phase.REPLACEMENT) notifyPresented(stagedIdentity);

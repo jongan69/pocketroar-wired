@@ -128,11 +128,11 @@ public final class BridgeLabDeviceTest {
             @Override public void failure(String reason) { failure.set(reason); }
         };
         assertThrows(IllegalArgumentException.class,
-            () -> StableCameraCompositor.privateLab(StreamPolicy.Mode.KICK, null, ui, observer));
+            () -> StableCameraCompositor.privateLab(StreamPolicy.Mode.KICK, null, ui, observer, new LabRecoveryAudioGate()));
         Bitmap graphic = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
         graphic.eraseColor(Color.MAGENTA);
         StableCameraCompositor compositor = StableCameraCompositor.privateLab(
-            StreamPolicy.Mode.LAB, graphic, ui, observer);
+            StreamPolicy.Mode.LAB, graphic, ui, observer, new LabRecoveryAudioGate());
         try (PrivatePublisher lab = new PrivatePublisher(compositor)) {
             await("slate presented over private RTMP", 10_000, compositor, failure,
                 () -> lab.connected.get() == 1 && slateSwaps.get() == 1
