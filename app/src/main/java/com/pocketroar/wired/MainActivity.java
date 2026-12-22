@@ -310,7 +310,7 @@ public final class MainActivity extends Activity {
         return state != State.CONNECTING && state != State.PUBLISHING;
     }
     private void updatePreviewStats() {
-        stats.setText((activeSynthetic || activeDirect) && mode() != StreamPolicy.Mode.LAB
+        stats.setText(!StreamPolicy.sourceAllowed(mode(),activeSynthetic,activeDirect,labAvailable)
             ? "Test preview: select Private Wi-Fi lab to publish."
             : "Preview only. Nothing is being sent.");
     }
@@ -322,7 +322,7 @@ public final class MainActivity extends Activity {
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
-        go.setEnabled(state == State.READY && (!(activeSynthetic || activeDirect) || mode() == StreamPolicy.Mode.LAB));
+        go.setEnabled(state == State.READY && StreamPolicy.sourceAllowed(mode(),activeSynthetic,activeDirect,labAvailable));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         overlay.setEnabled(idle);
@@ -338,7 +338,7 @@ public final class MainActivity extends Activity {
         if (engine != null || !preview.getHolder().getSurface().isValid()) return;
         final boolean synthetic = labAvailable && pattern.isChecked();
         final boolean useDirect = labAvailable && BuildConfig.DIRECT_UVC_AVAILABLE && directUvc.isChecked() && !synthetic;
-        if ((synthetic || useDirect) && mode() != StreamPolicy.Mode.LAB) {
+        if (!StreamPolicy.sourceAllowed(mode(),synthetic,useDirect,labAvailable)) {
             put("Select Private Wi-Fi lab for a test source."); return;
         }
         int overlayMode = overlay.getSelectedItemPosition();
@@ -403,7 +403,7 @@ public final class MainActivity extends Activity {
     private void requestStart() {
         if (state != State.READY || engine == null) return;
         final StreamPolicy.Mode m = mode();
-        if ((activeSynthetic || activeDirect) && m != StreamPolicy.Mode.LAB) {
+        if (!StreamPolicy.sourceAllowed(m,activeSynthetic,activeDirect,labAvailable)) {
             put("Test video may only be sent to the Private Wi-Fi lab."); return;
         }
         final String selectedServer = server.getText().toString();
