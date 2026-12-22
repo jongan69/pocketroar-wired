@@ -80,3 +80,19 @@ Coherent moving-scene matched pair, 2026-12-22, same Moto and nominal 8/1.3/8 Mb
 | Requested frame cap at end | 30 fps | 20 fps |
 
 Both FLV recordings decoded cleanly. Adaptive temporarily requested 5 fps and 800 kb/s; reduced video packet count reflects intentional pre-encode cadence reduction, not an improvement in total runtime or full-quality delivery. Peak queue fell ~76.5%, and no sender packets dropped in this single matched synthetic pair. The muted AAC fixture validates packet continuity, not real microphone acoustic quality. The 0.78 s video gap and incomplete frame-rate recovery remain improvement targets; repeat with real cameras/thermal/cellular conditions and meaningful motion before considering public activation. The stricter all-66-samples/same-publisher test guard was compiled after these runs; both runs actually recorded all 66 samples. Restored the existing combined recovery/quickstart/device-status debug APK after the temporary test.
+
+Faster recovery candidate, 2026-12-22, exact same coherent fixture and nominal 8/1.3/8 Mb/s relay. Four clean samples for raw-cadence probing rather than eight, 15-second upstream ceiling probe rather than 300, and capped 20%/200 kb/s video-budget recovery. Congestion attack, audio reserve, floor and preset ceiling unchanged. All 66 samples asserted the same active publisher and muted mic.
+
+| Metric | Prior adaptive | Faster recovery |
+|---|---:|---:|
+| Sender video / audio packet drops | 0 / 0 | 0 / 0 |
+| Peak queue bytes | 567,360 | 315,504 |
+| Final queue bytes | 7,600 | 0 |
+| Lowest / final requested FPS | 5 / 20 | 10 / 30 |
+| Final requested video bitrate | 866,168 b/s | 2,103,860 b/s |
+| Receiver video packets | 919 | 1,547 |
+| Receiver AAC packets | 3,154 | 3,152 |
+| Maximum video / AAC PTS gap | 0.780 s / 0.024 s | 0.753 s / 0.027 s |
+| Non-increasing PTS or DTS | 0 | 0 |
+
+The faster candidate returned to a 30 fps cap by the 47.1-second sender sample and maintained it to the end (relay recovery began at ~44 seconds after TCP acceptance; clocks are independently elapsed, not synchronized). Both FLV decodes clean; a separate real Moto low-motion private test kept its configured 3.5 Mb/s preset as expected. Stable/limited forwarded bytes were similar across runs. One matched synthetic repeat is not production evidence; raw frame gaps and actual encoder bitrate/receiver quality remain to verify with real cameras, longer varied networks, and real audio. No public stream was opened; prior combined development APK restored.

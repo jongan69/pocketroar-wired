@@ -4,6 +4,7 @@ package com.pocketroar.wired;
 final class AdaptiveFramePressure {
     private static final int[] FPS = {30, 20, 15, 10, 7, 5};
     private static final int SOFT_FLOOR_LEVEL = 3;
+    private static final int CLEAN_PROBE_SAMPLES = 4;
     private int level, bad, clean;
     private long previousVideoDrops, previousAudioDrops;
 
@@ -22,7 +23,7 @@ final class AdaptiveFramePressure {
             if (++bad >= 2 && level < maxLevel) { level++; bad = 0; }
         } else if (queueBytes < budget / 4) {
             bad = 0;
-            if (++clean >= 8 && level > 0) { level--; clean = 0; }
+            if (++clean >= CLEAN_PROBE_SAMPLES && level > 0) { level--; clean = 0; }
         } else {
             bad = 0; clean = 0;
         }

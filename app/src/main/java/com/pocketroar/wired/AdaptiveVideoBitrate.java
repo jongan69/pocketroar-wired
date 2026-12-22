@@ -6,6 +6,7 @@ import com.pedro.library.util.QueueAwareBitrateAdapter;
 /** Per-publish-session video budget, backed by the pinned encoder's queue-aware controller. */
 final class AdaptiveVideoBitrate {
     static final int MIN_VIDEO_BPS = 800_000;
+    private static final int UPSTREAM_CEILING_PROBE_SECONDS = 15;
     private final int ceiling;
     private final QueueAwareBitrateAdapter adapter;
     private int upstreamTarget, safetyCap, congestedSamples, cleanSamples;
@@ -16,7 +17,7 @@ final class AdaptiveVideoBitrate {
         upstreamTarget = safetyCap = ceiling;
         // The sender measures combined video + audio throughput, not just video.
         int audio = StreamPolicy.MIC_BITS;
-        adapter = new QueueAwareBitrateAdapter(ceiling + audio, MIN_VIDEO_BPS + audio,
+        adapter = new QueueAwareBitrateAdapter(ceiling + audio, MIN_VIDEO_BPS + audio, UPSTREAM_CEILING_PROBE_SECONDS,
             wireBps -> upstreamTarget = Math.max(MIN_VIDEO_BPS, Math.min(ceiling, wireBps - audio)));
     }
 
@@ -42,7 +43,7 @@ final class AdaptiveVideoBitrate {
             congestedSamples = 0;
             if (++cleanSamples >= 4) {
                 // Additive/limited recovery, still bounded by upstream and user preset.
-                safetyCap = (int)Math.min(ceiling, (long)safetyCap + Math.max(100_000,safetyCap / 10));
+                safetyCap = (int)Math.min(ceiling, (long)safetyCap + Math.max(200_000,safetyCap / 5));
                 cleanSamples = 0;
             }
         } else {

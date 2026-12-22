@@ -32,7 +32,7 @@ public class AdaptiveVideoBitrateTest {
         int limited = controller.update(sample(1_300_000, 300_000, Throughput.INSUFFICIENT));
         assertTrue(limited <= 848_000 && limited >= AdaptiveVideoBitrate.MIN_VIDEO_BPS);
         for(int i=0;i<3;i++) assertTrue(controller.update(sample(5_000_000,0,Throughput.SUFFICIENT)) <= limited);
-        assertTrue(controller.update(sample(5_000_000,0,Throughput.SUFFICIENT)) <= limited + 100_000);
+        assertTrue(controller.update(sample(5_000_000,0,Throughput.SUFFICIENT)) <= limited + 200_000);
     }
     @Test public void recoveryDoesNotImmediatelyJumpBackToPreset() {
         var controller = new AdaptiveVideoBitrate(4_500_000);

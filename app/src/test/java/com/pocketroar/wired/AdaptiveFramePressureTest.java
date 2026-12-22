@@ -13,10 +13,18 @@ public class AdaptiveFramePressureTest {
         var p=new AdaptiveFramePressure();
         for(int i=0;i<12;i++)p.update(500_000,3_500_000,i,i);
         assertEquals(5,p.requestedFps());
-        for(int i=0;i<7;i++)assertEquals(5,p.update(0,800_000,11,11));
+        for(int i=0;i<3;i++)assertEquals(5,p.update(0,800_000,11,11));
         assertEquals(7,p.update(0,800_000,11,11));
-        for(int i=0;i<32;i++)p.update(0,800_000,11,11);
+        for(int i=0;i<16;i++)p.update(0,800_000,11,11);
         assertEquals(30,p.requestedFps());
+    }
+    @Test public void renewedPressureInterruptsRecoveryProbe() {
+        var p=new AdaptiveFramePressure();
+        p.update(500_000,3_500_000,0,0);p.update(500_000,3_500_000,0,0);
+        for (int i=0;i<3;i++) assertEquals(20,p.update(0,1_000_000,0,0));
+        assertEquals(20,p.update(500_000,1_000_000,0,0));
+        for (int i=0;i<3;i++) assertEquals(20,p.update(0,1_000_000,0,0));
+        assertEquals(30,p.update(0,1_000_000,0,0));
     }
     @Test public void modestQueuePressureDoesNotEnterEmergencyCadence() {
         var p=new AdaptiveFramePressure();
