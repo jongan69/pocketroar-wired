@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
     private EditText server, key;
     private Spinner destination, quality;
     private CheckBox pattern;
-    private boolean pendingStart, everSent;
+    private boolean pendingStart, everSent, activeSynthetic;
     private long reportedBitrate;
     private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
@@ -127,19 +127,21 @@ public final class MainActivity extends Activity {
         credentialsRow.addView(forgetDestination,new LinearLayout.LayoutParams(0,-2,1));
         options.addView(credentialsRow);
         saveDestination.setOnClickListener(v -> {
-            if (engine != null || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
             try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
             catch (IllegalArgumentException e) { put(e.getMessage()); return; }
             put(vault.save(mode(),server.getText().toString(),key.getText().toString(),labAvailable)
                 ? "Destination saved securely on this phone." : "Could not save the destination. Streaming still works.");
         });
         forgetDestination.setOnClickListener(v -> {
-            if (engine != null || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
+            final StreamPolicy.Mode selectedMode = mode();
             new AlertDialog.Builder(this).setTitle("Forget this destination?")
                 .setMessage("Only the locally saved URL and key for this platform are removed. Your provider key is not reset.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Forget",(dialog,which) -> {
-                    if (vault.forget(mode())) {
+                    if (!canEditDestination() || mode() != selectedMode) return;
+                    if (vault.forget(selectedMode)) {
                         server.setText(""); key.setText("");
                         put("Saved destination removed from this phone.");
                     } else put("Unable to forget the destination; retry when the phone is unlocked.");
@@ -190,7 +192,7 @@ public final class MainActivity extends Activity {
         });
         destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
-                if (creatorSetup == null) return;
+                if (creatorSetup == null || !canEditDestination()) return;
                 platformNote.setText(switch(mode()) {
                     case KICK -> "Verified video path. Set stream title, category and audience in Kick until account linking is enabled.";
                     case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
@@ -206,6 +208,8 @@ public final class MainActivity extends Activity {
                 key.setText(savedDestination == null ? "" : savedDestination.key());
                 saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
+                if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
+                controls();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
@@ -236,6 +240,7 @@ public final class MainActivity extends Activity {
         e.setHint(hint);
         e.setInputType(kind);
         e.setSaveEnabled(false);
+        e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         return e;
     }
@@ -297,22 +302,31 @@ public final class MainActivity extends Activity {
     }
 
     private void put(String message) { headline.setText(message); }
+    private boolean canEditDestination() {
+        return state != State.CONNECTING && state != State.PUBLISHING;
+    }
+    private void updatePreviewStats() {
+        stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
+            ? "Synthetic preview: select Private Wi-Fi lab to publish."
+            : "Preview only. Nothing is being sent.");
+    }
     private void controls() {
         boolean idle = engine == null;
         connect.setEnabled(idle);
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
-        saveDestination.setEnabled(idle);
-        forgetDestination.setEnabled(idle);
-        go.setEnabled(state == State.READY);
+        boolean editable = canEditDestination();
+        saveDestination.setEnabled(editable);
+        forgetDestination.setEnabled(editable);
+        go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
-        destination.setEnabled(idle);
+        destination.setEnabled(editable);
         pattern.setEnabled(idle);
-        server.setEnabled(state != State.CONNECTING && state != State.PUBLISHING);
-        key.setEnabled(state != State.CONNECTING && state != State.PUBLISHING);
+        server.setEnabled(editable);
+        key.setEnabled(editable);
     }
 
     private void prepare() {
@@ -326,7 +340,7 @@ public final class MainActivity extends Activity {
             put("Choose a custom graphic or select Overlay off."); return;
         }
         final int g = ++generation;
-        final boolean testRun = mode() == StreamPolicy.Mode.LAB;
+        activeSynthetic = synthetic;
         try {
             VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
                 : new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
@@ -362,7 +376,7 @@ public final class MainActivity extends Activity {
                 filter.setPosition(100f-w-3f,3f);
                 s.getGlInterface().setFilter(filter);
             }
-            stats.setText(testRun ? "Private-network lab. Nothing goes to Kick." : "Preview only. Nothing is being sent.");
+            updatePreviewStats();
             controls();
             ui.postDelayed(() -> {
                 if (generation == g && state == State.PREVIEW)
@@ -382,8 +396,13 @@ public final class MainActivity extends Activity {
     private void requestStart() {
         if (state != State.READY || engine == null) return;
         final StreamPolicy.Mode m = mode();
+        if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
+            put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
+        }
+        final String selectedServer = server.getText().toString();
+        final String selectedKey = key.getText().toString();
         final String path;
-        try { path = StreamPolicy.endpoint(m, server.getText().toString(),key.getText().toString(),labAvailable); }
+        try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
@@ -391,9 +410,11 @@ public final class MainActivity extends Activity {
             .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
-                if (g != generation || state != State.READY || mode() != m) return;
+                if (g != generation || state != State.READY || mode() != m
+                    || activeSynthetic || !selectedServer.equals(server.getText().toString())
+                    || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
-                vault.save(m,server.getText().toString(),key.getText().toString(),labAvailable);
+                vault.save(m,selectedServer,selectedKey,labAvailable);
                 launch(g,path);
             }).show();
     }
@@ -464,6 +485,7 @@ public final class MainActivity extends Activity {
         RtmpStream old = engine;
         engine = null;
         state = State.STOPPED;
+        activeSynthetic = false;
         if (old != null) {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
             try { old.release(); } catch (RuntimeException ignored) {}

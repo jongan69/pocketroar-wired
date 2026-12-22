@@ -2,7 +2,7 @@
 
 <img src="assets/banner.svg" alt="PocketRoar Wired — camera on a cable, phone on the uplink" width="100%">
 
-[![Android verification](https://github.com/jongan69/pocketroar-wired/actions/workflows/verify.yml/badge.svg)](https://github.com/jongan69/pocketroar-wired/actions)
+[![Android CI workflow](assets/ci-workflow.svg)](https://github.com/jongan69/pocketroar-wired/actions/workflows/verify.yml)
 
 **Physical proof:** Sony A6700 • Moto G Play (2024) • 720p30 • USB hub • Kick viewer playback.
 
@@ -17,7 +17,7 @@ Independent of PocketRoar's existing application; unofficial, not affiliated wit
 - Starts with H.264 1280×720, 30 fps, two-second keyframe target, three bitrate presets, and phone-mic AAC. The Moto has USB 2.0, so the A6700's native USB Streaming input is targeted at 720p. A short 30 fps physical test passed; sustained reliability and mobile uplink are still test gates.
 - Uses an actual USB-frame gate before enabling broadcast; no silent phone-camera or dummy-frame fallback. Stops on cable loss, connection failure, extended packet stall, or leaving the foreground. No unattended restart.
 - Has opt-in static watermark/custom graphic. Default is no overlay. No video-encoded chat, camera-side profile changes, screen capture, or analytics.
-- Takes an RTMPS server and stream key from the selected platform's dashboard. The URL and key can be remembered separately per platform using Android Keystore encryption; use Save for setup and Forget to remove one platform. The private lab never remembers credentials. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md) with an experimental private debug-only external-encoder target; account eligibility and actual playback remain unverified. See the [creator control plane](docs/CREATOR_CONTROL_PLANE.md) for the metadata and account-linking implementation gates.
+- Takes an RTMPS server and stream key from the selected platform's dashboard. The URL and key can be remembered separately per platform using Android Keystore encryption; use Save for setup and Forget to remove one platform. Destination and credentials can be edited during camera preview; encoder settings remain locked until Stop and destination settings lock at broadcast start. The private lab never remembers credentials. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md) with an experimental private debug-only external-encoder target; account eligibility and actual playback remain unverified. See the [creator control plane](docs/CREATOR_CONTROL_PLANE.md) for the metadata and account-linking implementation gates.
 
 ## Why Wired?
 
@@ -26,7 +26,7 @@ A mirrorless-camera stream can offer real optical depth, manual exposure and the
 | Capability | Current evidence |
 | --- | --- |
 | Sony A6700 direct UVC via USB-C/OTG → Android | Physical Moto G Play 2024, Satechi hub; direct C-to-C negotiation failed on this handset |
-| DJI Osmo Pocket 4P Webcam mode | Experimental 1080p30 input profile; physical USB and output verification pending |
+| DJI Osmo Pocket 4P Webcam mode | Owner-confirmed camera preview on Moto; end-to-end broadcast qualification pending |
 | 720p30 H.264 / AAC hardware encoding | Two physical private Wi-Fi recordings, full decode passed |
 | Kick RTMPS livestream | Real short owner-started stream; independent logged-out 1280×720 viewer playback |
 | Local destination memory | Android Keystore AES-GCM, isolated by platform, no backup or cloud sync |
@@ -79,4 +79,4 @@ See Sony's [A6700 USB Streaming specifications](https://helpguide.sony.net/ilc/2
 
 ### DJI Osmo Pocket 4P (experimental)
 
-DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrait modes. Connect a single camera with a USB data cable, select Webcam mode, and start a preview. The experimental non-Sony UVC profile requests 1080p30 MJPEG while the encoder remains 720p30. DJI’s actual negotiated USB format, USB 2.0 compatibility, framing, camera audio and long-run reliability have not been physically qualified in Wired. A USB 3-capable phone/cable does not guarantee 4K platform output. See [DJI’s Pocket 4P FAQ](https://www.dji.com/uk/osmo-pocket-4p/faq?set_region=GB).
+DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrait modes. Connect a single camera with a USB data cable, select Webcam mode, and start a preview. The experimental non-Sony UVC profile requests 1080p30 MJPEG while the encoder remains 720p30. The owner confirmed camera preview worked on the Moto. Independent transport, negotiated input format, framing, audio and long-run reliability remain unverified. A USB 3-capable phone/cable does not guarantee 4K platform output. See [DJI’s Pocket 4P FAQ](https://www.dji.com/uk/osmo-pocket-4p/faq?set_region=GB).
