@@ -1,0 +1,24 @@
+# Optional Kick creator control-plane core
+
+Run the offline checks with Node.js 22+:
+
+```sh
+node --test creator-control/kick-chat.test.mjs
+```
+
+This module never starts a server, opens a port, fetches assets, exchanges credentials, subscribes, or posts. It has no npm dependencies and no provider secrets. Test keys and tokens only exist inside test execution. The only implemented protocol surface is a transport-neutral interface; it is not wired to the Android app and is not a hosted chat feature.
+
+## Boundary
+
+- `POST /kick/webhook` accepts a bounded **raw**, uncompressed body and exact Kick event headers. The core verifies the provider's documented RSA SHA-256 signature over the exact bytes of `message-id.timestamp.body`, not re-serialized JSON. Only chat event version 1 is routed. Signatures do **not** cryptographically authenticate the event type, version or subscription ID headers. To tighten this boundary, the caller must provide a trusted registry containing only actual **chat v1** subscriptions, and the core independently matches the signed body’s broadcaster user ID and expected message shape. Distinct message IDs are accepted once within their time window; queue saturation fails closed instead of evicting live replay IDs.
+- `GET /creator/chat` is disabled unless a trusted server-side session resolver is supplied. The client never supplies the broadcaster selector; the authenticated audience is determined from the resolver. A session must be owner-bound, unexpired, revocable, and scoped for chat. The core does not issue or introspect sessions. It never returns the sender handle/user ID, avatar, badges, links, reply metadata, raw JSON, or tokens. Text is bounded, removes control and bidi marks, and redacts obvious URLs, emails and long numbers. A message can still contain personal details: there is no reliable PII detector for free text. App clients must display it as text, never HTML. The per-channel feed and replay IDs are bounded in memory only. There are no logs or raw transcripts. `revokeBroadcaster` removes the feed and registration immediately in that instance.
+- Accept at most 32 KiB in the future transport (enforce that **before** constructing the Buffer) and preserve exact body bytes and duplicate raw-header detection. Set a request/header deadline, concurrency/rate ceiling before RSA verification, and TLS; reject HTTP method/path ambiguity. A bad signature, absent sender/broadcaster fields, stale delivery or wrong binding must never leak content to a creator.
+
+## Not live: remaining provider and deployment gates
+
+1. Register a separate confidential OAuth client, allow only its exact verified HTTPS callback, do one-use PKCE/state validation server-side, and store provider credentials only in the protected owner-scoped backend. The local Android metadata draft never writes to Kick. Check channel ownership and scopes before subscribing. Do not request chat posting permission to read chat.
+2. Use Kick's exact [event subscription API](https://docs.kick.com/events/subscribe-to-events), record the provider subscription ID from the real server response, and configure the exact public HTTPS webhook in the actual registered Kick app. Only then enable capture. The current fixture accepts public-key material through an injected hook; the real server must fetch and validate the provider key from `https://api.kick.com/public/v1/public-key`, cache/rotate it with bounded policy and timeouts, and fail closed without a verified key. Never wire arbitrary key URLs or accept a key from webhook input.
+3. Before using multiple instances, make replay decisions and revocation consistent across them. For a qualified single-process pilot, call `prune()` on a timer (not just on reads), rate-limit sessions, and delete/synchronize data on revocation or supported deletion events. Review owner/broadcaster binding, shared-channel handoff policy, metadata readback, and audio/video independence on real devices. The unauthenticated webhook route is protected by the Kick signature; the creator feed must not be exposed with a fake/offline session resolver.
+4. Confirm signed real event delivery, secure session issuance, verified rotation, cross-tenant separation, temporary webhook outage/backoff, retention and a **real live chat message** separately from RTMP. Add mobile reconnect/re-auth UI only after those pass. Never use chat as media analytics or independently retain it.
+
+Official contracts: [Kick webhook security](https://docs.kick.com/events/webhook-security), [chat event payload](https://docs.kick.com/events/event-types#chat-message), [OAuth / PKCE](https://docs.kick.com/getting-started/generating-tokens-oauth2-flow), [Kick API OpenAPI](https://api.kick.com/swagger/doc.yaml), and [Kick Developer Services Agreement](https://dev.kick.com/terms-of-service).
