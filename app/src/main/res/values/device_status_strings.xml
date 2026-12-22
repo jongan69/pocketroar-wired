@@ -1,0 +1,25 @@
+<resources>
+    <string name="device_status">%1$s · %2$s · %3$s</string>
+    <string name="device_warning_status">%1$s\n%2$s</string>
+    <string name="device_network_unknown">Network unknown</string>
+    <string name="device_network_offline">Offline</string>
+    <string name="device_network_wifi">Wi-Fi</string>
+    <string name="device_network_mobile">Mobile</string>
+    <string name="device_network_wired">Ethernet</string>
+    <string name="device_network_vpn">VPN</string>
+    <string name="device_network_other">Network</string>
+    <string name="device_battery">Battery %1$d%%</string>
+    <string name="device_battery_unknown">Battery unknown</string>
+    <string name="device_external_power">%1$s +power</string>
+    <string name="device_heat_unknown">Heat unknown</string>
+    <string name="device_heat_normal">Heat normal</string>
+    <string name="device_heat_warm">Warming</string>
+    <string name="device_heat_hot">Hot</string>
+    <string name="device_heat_critical">Very hot</string>
+    <string name="device_warn_critical_heat">Phone is critically hot. Cool it down now.</string>
+    <string name="device_warn_no_network">No network. Reconnect Wi-Fi or mobile data.</string>
+    <string name="device_warn_hot">Phone is hot. Shade it and lower screen brightness.</string>
+    <string name="device_warn_battery">Battery low. Use a powered USB hub if available.</string>
+    <string name="device_warn_unverified">Internet not verified. Check your connection.</string>
+    <string name="device_warn_saver">Battery Saver is on. Check it if streaming stalls.</string>
+</resources>
