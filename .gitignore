@@ -1,0 +1,17 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+.env
+.env.*
+*.log
+*.mp4
+*.mkv
+*.flv
+*.pcap
+.DS_Store

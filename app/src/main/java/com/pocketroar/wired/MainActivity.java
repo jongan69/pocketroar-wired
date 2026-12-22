@@ -1,0 +1,372 @@
+package com.pocketroar.wired;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.pm.ApplicationInfo;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.net.Uri;
+import java.io.InputStream;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.*;
+import com.pedro.common.ConnectChecker;
+import com.pedro.common.VideoCodec;
+import com.pedro.encoder.input.sources.audio.MicrophoneSource;
+import com.pedro.encoder.input.sources.video.VideoSource;
+import com.pedro.library.rtmp.RtmpStream;
+import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
+import com.pedro.encoder.utils.gl.TranslateTo;
+
+public final class MainActivity extends Activity {
+    private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private State state = State.IDLE;
+    private int generation = 0;
+    private boolean labAvailable;
+    private RtmpStream engine;
+    private TextView headline, stats;
+    private SurfaceView preview;
+    private Button connect, go, stop, pickOverlay;
+    private Spinner overlay;
+    private Bitmap chosenImage;
+    private EditText server, key;
+    private Spinner destination, quality;
+    private CheckBox pattern;
+    private boolean pendingStart, everSent;
+    private long reportedBitrate;
+    private static final int PERMS = 72;
+    private static final int PICK_GRAPHIC = 73;
+    private long lastVideoPackets, lastVideoAt;
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
+        labAvailable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(Color.rgb(18,22,26));
+        root.setPadding(16, 14, 16, 14);
+
+        LinearLayout monitor = new LinearLayout(this);
+        monitor.setOrientation(LinearLayout.VERTICAL);
+        root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3));
+        headline = new TextView(this);
+        headline.setTextSize(18);
+        monitor.addView(headline, new LinearLayout.LayoutParams(-1, -2));
+        preview = new SurfaceView(this);
+        preview.setContentDescription("Wired camera preview");
+        monitor.addView(preview, new LinearLayout.LayoutParams(-1,0,1));
+        stats = new TextView(this);
+        stats.setTextSize(13);
+        monitor.addView(stats);
+
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        options.setPadding(12, 0, 0, 0);
+        ScrollView settings = new ScrollView(this);
+        settings.addView(options);
+        root.addView(settings, new LinearLayout.LayoutParams(0, -1, 2));
+        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab"} :
+            new String[]{"Kick","Custom RTMPS"});
+        options.addView(destination);
+        server = field("Server URL (from platform dashboard)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        key = field("Stream key (not saved)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        options.addView(server);
+        options.addView(key);
+        quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
+        quality.setSelection(1);
+        options.addView(quality);
+        overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
+        options.addView(overlay);
+        pickOverlay = button("Choose graphic");
+        options.addView(pickOverlay);
+        pickOverlay.setOnClickListener(v -> {
+            Intent file = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            startActivityForResult(file, PICK_GRAPHIC);
+        });
+        pattern = new CheckBox(this);
+        pattern.setText("Synthetic video (private lab only)");
+        pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(pattern);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.START);
+        connect = button("Connect source"); row.addView(connect);
+        go = button("Go live"); row.addView(go);
+        stop = button("Stop"); row.addView(stop);
+        options.addView(row);
+
+        connect.setOnClickListener(v -> {
+            if (missingPermission()) {
+                pendingStart = true;
+                requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO}, PERMS);
+            } else prepare();
+        });
+        go.setOnClickListener(v -> requestStart());
+        stop.setOnClickListener(v -> reset("Stopped. No automatic restart."));
+
+        preview.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(SurfaceHolder h) {}
+            @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
+            @Override public void surfaceDestroyed(SurfaceHolder h) {
+                if (engine != null) reset("Preview surface closed. Stream stopped.");
+            }
+        });
+        setContentView(root);
+        put("Connect the Sony in USB Streaming mode, then tap Connect source.");
+        controls();
+    }
+
+    private Spinner spinner(String[] items) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);
+        return s;
+    }
+    private Button button(String text) { Button b = new Button(this); b.setText(text); return b; }
+    private EditText field(String hint, int kind) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setTextSize(14);
+        e.setHint(hint);
+        e.setInputType(kind);
+        e.setSaveEnabled(false);
+        e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return e;
+    }
+
+    private boolean missingPermission() {
+        return checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if (code == PERMS && pendingStart) {
+            pendingStart = false;
+            if (!missingPermission()) prepare();
+            else put("Camera and microphone permission are required.");
+        }
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code,result,data);
+        if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || engine != null) return;
+        Uri uri = data.getData();
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { BitmapFactory.decodeStream(in, null, bounds); }
+            if (bounds.outWidth < 1 || bounds.outHeight < 1 || bounds.outWidth > 8192 || bounds.outHeight > 8192)
+                throw new IllegalArgumentException();
+            BitmapFactory.Options decode = new BitmapFactory.Options();
+            decode.inSampleSize = 1;
+            while (Math.max(bounds.outWidth,bounds.outHeight) / decode.inSampleSize > 512) decode.inSampleSize *= 2;
+            try (InputStream in = getContentResolver().openInputStream(uri)) { chosenImage = BitmapFactory.decodeStream(in,null,decode); }
+            if (chosenImage == null) throw new IllegalArgumentException();
+            overlay.setSelection(2);
+            put("Corner graphic ready. It stays on this phone.");
+        } catch (Exception ignored) { put("Could not open that graphic. Choose an image up to 8192 pixels per side."); }
+    }
+
+    private Bitmap brandMark() {
+        Bitmap b = Bitmap.createBitmap(288,74,Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.argb(225,16,23,28));
+        c.drawRoundRect(0,0,288,74,16,16,p);
+        p.setColor(Color.rgb(94,242,186));
+        c.drawCircle(30,37,8,p);
+        p.setTextSize(27);
+        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        c.drawText("POCKETROAR", 53, 47, p);
+        return b;
+    }
+
+    private StreamPolicy.Mode mode() {
+        return switch(destination.getSelectedItemPosition()) {
+            case 1 -> StreamPolicy.Mode.CUSTOM;
+            case 2 -> StreamPolicy.Mode.LAB;
+            default -> StreamPolicy.Mode.KICK;
+        };
+    }
+
+    private void put(String message) { headline.setText(message); }
+    private void controls() {
+        boolean idle = engine == null;
+        connect.setEnabled(idle);
+        go.setEnabled(state == State.READY);
+        stop.setEnabled(!idle);
+        quality.setEnabled(idle);
+        overlay.setEnabled(idle);
+        pickOverlay.setEnabled(idle);
+        destination.setEnabled(idle);
+        pattern.setEnabled(idle);
+        server.setEnabled(state != State.CONNECTING && state != State.PUBLISHING);
+        key.setEnabled(state != State.CONNECTING && state != State.PUBLISHING);
+    }
+
+    private void prepare() {
+        if (engine != null || !preview.getHolder().getSurface().isValid()) return;
+        final boolean synthetic = labAvailable && pattern.isChecked();
+        if (synthetic && mode() != StreamPolicy.Mode.LAB) {
+            put("Select Private Wi-Fi lab to use synthetic video."); return;
+        }
+        int overlayMode = overlay.getSelectedItemPosition();
+        if (overlayMode == 2 && chosenImage == null) {
+            put("Choose a custom graphic or select Overlay off."); return;
+        }
+        final int g = ++generation;
+        final boolean testRun = mode() == StreamPolicy.Mode.LAB;
+        try {
+            VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
+                : new SonyUsbSource(ui, new SonyUsbSource.Observer() {
+                    @Override public void waiting(String message) { if (generation == g) put(message); }
+                    @Override public void ready(int w,int h,int f) { MainActivity.this.ready(g, "Sony USB verified: " + w + "×" + h + " at " + f + " fps."); }
+                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
+                });
+            MicrophoneSource audio = new MicrophoneSource();
+            // Do not transmit microphone audio in a synthetic lab benchmark.
+            if (synthetic) audio.mute();
+            RtmpStream s = new RtmpStream(getApplicationContext(), checker(g), source, audio);
+            engine = s;
+            s.setVideoCodec(VideoCodec.H264);
+            s.getStreamClient().setLogs(false);
+            s.getStreamClient().setTlsHostVerification(true); // RTMPS must verify certificate hostname.
+            s.getStreamClient().setReTries(0);
+            int b = StreamPolicy.bitrate(quality.getSelectedItemPosition());
+            if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0)
+                || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
+                reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
+            }
+            state = State.PREVIEW;
+            put(synthetic ? "Starting private lab pattern…" : "Waiting for a real Sony USB frame…");
+            s.startPreview(preview,false);
+            if (overlayMode != 0) {
+                Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
+                ImageFilterRender filter = new ImageFilterRender();
+                float ratio = (float) graphic.getWidth() / graphic.getHeight();
+                float w = Math.min(21f, 20f * ratio * 9f / 16f);
+                float h = Math.min(20f, w * (16f / 9f) / ratio);
+                filter.setImage(graphic);
+                filter.setScale(w,h);
+                filter.setPosition(100f-w-3f,3f);
+                s.getGlInterface().setFilter(filter);
+            }
+            stats.setText(testRun ? "Private-network lab. Nothing goes to Kick." : "Preview only. Nothing is being sent.");
+            controls();
+            ui.postDelayed(() -> {
+                if (generation == g && state == State.PREVIEW)
+                    reset("No usable frame arrived. Check Sony USB Streaming, cable and permissions.");
+            }, 15_000);
+        } catch (RuntimeException ignored) {
+            reset("Could not start the preview or the encoder.");
+        }
+    }
+
+    private void ready(int g,String message) {
+        if (g != generation || state != State.PREVIEW) return;
+        state = State.READY;
+        put(message);
+        controls();
+    }
+    private void requestStart() {
+        if (state != State.READY || engine == null) return;
+        final StreamPolicy.Mode m = mode();
+        final String path;
+        try { path = StreamPolicy.endpoint(m, server.getText().toString(),key.getText().toString(),labAvailable); }
+        catch (IllegalArgumentException error) { put(error.getMessage()); return; }
+        final int g = generation;
+        if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
+        new AlertDialog.Builder(this).setTitle("Start broadcasting?")
+            .setMessage("This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Start broadcast",(dialog,which) -> launch(g,path)).show();
+    }
+    private void launch(int g,String path) {
+        if (g != generation || engine == null || state != State.READY) return;
+        state = State.CONNECTING;
+        everSent = false;
+        reportedBitrate = 0;
+        put("Connecting. Not live yet.");
+        controls();
+        try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
+        ui.postDelayed(() -> {
+            if (generation == g && state == State.CONNECTING) reset("No ingest confirmation. Stream stopped.");
+        }, 12_000);
+    }
+
+    private ConnectChecker checker(int g) {
+        return new ConnectChecker() {
+            @Override public void onConnectionStarted(String ignored) {}
+            @Override public void onConnectionSuccess() {
+                ui.post(() -> {
+                    if (g != generation || state != State.CONNECTING) return;
+                    state = State.PUBLISHING;
+                    lastVideoPackets = 0;
+                    lastVideoAt = android.os.SystemClock.elapsedRealtime();
+                    put("Ingest connected. Waiting for video packets.");
+                    controls();
+                    readMetrics(g);
+                });
+            }
+            @Override public void onConnectionFailed(String ignored) {
+                ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
+            }
+            @Override public void onNewBitrate(long bitrate) { ui.post(() -> { if (g == generation) reportedBitrate = bitrate; }); }
+            @Override public void onDisconnect() {
+                ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
+            }
+            @Override public void onAuthError() {
+                ui.post(() -> { if (g == generation) reset("Ingest rejected access. Check the server URL and stream key."); });
+            }
+            @Override public void onAuthSuccess() {}
+        };
+    }
+
+    private void readMetrics(int g) {
+        if (g != generation || state != State.PUBLISHING || engine == null) return;
+        var client = engine.getStreamClient();
+        long sent = client.getSentVideoFrames();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
+        if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
+        if (sent > 0 && !everSent) {
+            everSent = true;
+            put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
+        }
+        stats.setText("Video packets: " + sent + " · Dropped: " + client.getDroppedVideoFrames()
+            + " · Up: " + (reportedBitrate/1000) + " kb/s");
+        ui.postDelayed(() -> readMetrics(g),1000);
+    }
+    private void reset(String message) {
+        ++generation; // Late callbacks cannot revive a previous stream.
+        RtmpStream old = engine;
+        engine = null;
+        state = State.STOPPED;
+        if (old != null) {
+            try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
+            try { old.release(); } catch (RuntimeException ignored) {}
+        }
+        stats.setText("");
+        put(message);
+        controls();
+    }
+    @Override protected void onStop() {
+        if (engine != null) reset("App left the foreground. Stream stopped.");
+        super.onStop();
+    }
+}

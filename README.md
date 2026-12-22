@@ -1,0 +1,28 @@
+# PocketRoar Wired
+
+<img src="assets/mark.svg" alt="PocketRoar Wired mark" width="84" height="84">
+
+A wired Android encoder for IRL video. **Camera on a cable. Phone on the uplink.**
+Independent of PocketRoar's existing application; unofficial, not affiliated with Sony, Kick, or TikTok.
+
+**Status: private engineering build.** Do not change GitHub visibility, distribute a release APK, or market this as Kick-compatible until the [release gates](docs/RELEASE_GATES.md) close. The tested baseline is synthetic 720p30 from a physical Moto G Play (2024) to a trusted Wi-Fi receiver, not a Sony-to-Kick session.
+
+## What this build does
+
+- Uses a stock Sony camera in USB Streaming mode, a USB data cable, and Android USB host permission. No root, nearby network camera, laptop encoder, or vendor cloud is needed in the intended capture path.
+- Starts with H.264 1280×720, 30 fps, two-second keyframe target, three bitrate presets, and phone-mic AAC. The Moto has USB 2.0, so the A6700's native USB Streaming input is targeted at 720p. Actual Sony rock-solid capture remains a test gate.
+- Uses an actual USB-frame gate before enabling broadcast; no silent phone-camera or dummy-frame fallback. Stops on cable loss, connection failure, extended packet stall, or leaving the foreground. No unattended restart.
+- Has opt-in static watermark/custom graphic. Default is no overlay. No video-encoded chat, camera-side profile changes, screen capture, or analytics.
+- Takes an RTMPS server and stream key from the selected platform's dashboard. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md), not a destination preset.
+
+## Build
+
+JDK 17, Android SDK platform 36, configured SDK path, and the checked-in Gradle wrapper:
+
+```sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+Use a development Moto without unrelated active sessions for hardware tests. Review prompts and permissions on the handset. See [field testing](docs/FIELD_TEST.md), [architecture](docs/ARCHITECTURE.md), [release gates](docs/RELEASE_GATES.md), and [security](SECURITY.md).
+
+The original application code is intended under MIT; upstream libraries keep their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md). This does not grant permission or imply readiness to distribute a dependency-combined APK.

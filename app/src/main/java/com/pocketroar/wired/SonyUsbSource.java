@@ -1,0 +1,122 @@
+package com.pocketroar.wired;
+
+import android.graphics.SurfaceTexture;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbConstants;
+import android.os.Handler;
+import android.view.Surface;
+import com.herohan.uvcapp.CameraHelper;
+import com.herohan.uvcapp.ICameraHelper;
+import com.pedro.encoder.input.sources.OrientationConfig;
+import com.pedro.encoder.input.sources.OrientationForced;
+import com.pedro.encoder.input.sources.video.VideoSource;
+import com.serenegiant.usb.Size;
+import com.serenegiant.usb.UVCCamera;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+// One camera session; the UVC library renders onto the shared encoder/preview input Surface.
+final class SonyUsbSource extends VideoSource {
+    interface Observer {
+        void waiting(String status);
+        void ready(int width, int height, int fps);
+        void lost(String status);
+    }
+    private static final int SONY_VENDOR = 0x054c;
+    private final Handler ui;
+    private final Observer observer;
+    private volatile CameraHelper helper;
+    private volatile boolean running;
+    private volatile int selected = -1;
+    private Surface pipe;
+
+    SonyUsbSource(Handler ui, Observer observer) { this.ui = ui; this.observer = observer; }
+
+    @Override public boolean create(int width, int height, int fps, int rotation) {
+        return width == StreamPolicy.WIDTH && height == StreamPolicy.HEIGHT && fps == StreamPolicy.FPS;
+    }
+    @Override public OrientationConfig getOrientationConfig() {
+        return new OrientationConfig(0, false, OrientationForced.LANDSCAPE);
+    }
+    @Override public boolean isRunning() { return running; }
+
+    private static boolean sonyCamera(UsbDevice device) {
+        if (device.getVendorId() != SONY_VENDOR) return false;
+        if (device.getDeviceClass() == UsbConstants.USB_CLASS_VIDEO) return true;
+        for (int i = 0; i < device.getInterfaceCount(); ++i)
+            if (device.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_VIDEO) return true;
+        return false;
+    }
+
+    @Override public synchronized void start(SurfaceTexture texture) {
+        if (running) return;
+        setSurfaceTexture(texture);
+        texture.setDefaultBufferSize(StreamPolicy.WIDTH, StreamPolicy.HEIGHT);
+        Surface sessionPipe = new Surface(texture);
+        pipe = sessionPipe;
+        CameraHelper h = new CameraHelper();
+        running = true;
+        helper = h;
+        selected = -1;
+        h.setStateCallback(new ICameraHelper.StateCallback() {
+            private final AtomicBoolean firstFrame = new AtomicBoolean();
+            boolean current(UsbDevice d) { return helper == h && running && d.getDeviceId() == selected; }
+            void unavailable(String message) {
+                ui.post(() -> { if (helper == h && running) observer.lost(message); });
+            }
+            @Override public void onAttach(UsbDevice d) {
+                if (helper != h || !running || !sonyCamera(d) || selected != -1) return;
+                selected = d.getDeviceId();
+                ui.post(() -> { if (current(d)) observer.waiting("Sony connected. Check the USB permission prompt."); });
+                h.selectDevice(d);
+            }
+            @Override public void onDeviceOpen(UsbDevice d, boolean first) {
+                if (!current(d)) return;
+                h.openCamera(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, StreamPolicy.WIDTH,
+                    StreamPolicy.HEIGHT, StreamPolicy.FPS, Collections.singletonList(StreamPolicy.FPS)));
+            }
+            @Override public void onCameraOpen(UsbDevice d) {
+                if (!current(d)) return;
+                try {
+                    Size real = h.getPreviewSize();
+                    if (real == null || real.width != StreamPolicy.WIDTH || real.height != StreamPolicy.HEIGHT
+                            || real.fps != StreamPolicy.FPS) {
+                        unavailable("The Sony did not negotiate 1280×720 at 30 fps. Check USB Streaming mode.");
+                        return;
+                    }
+                    h.addSurface(sessionPipe, false);
+                    // Prove one actual USB frame. Remove the CPU-side callback after this;
+                    // subsequent video stays on the input surface.
+                    h.setFrameCallback(buffer -> {
+                        if (buffer == null || !buffer.hasRemaining() || !firstFrame.compareAndSet(false, true)) return;
+                        ui.post(() -> {
+                            if (!current(d)) return;
+                            h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW);
+                            observer.ready(real.width, real.height, real.fps);
+                        });
+                    }, UVCCamera.PIXEL_FORMAT_RAW);
+                    h.startPreview();
+                } catch (RuntimeException ignored) {
+                    unavailable("USB preview setup failed. Reconnect the Sony in USB Streaming mode.");
+                }
+            }
+            @Override public void onCameraClose(UsbDevice d) { if (current(d)) unavailable("Sony camera closed."); }
+            @Override public void onDeviceClose(UsbDevice d) { if (current(d)) unavailable("Sony USB connection closed."); }
+            @Override public void onDetach(UsbDevice d) { if (current(d)) unavailable("Sony cable unplugged."); }
+            @Override public void onCancel(UsbDevice d) { if (current(d)) unavailable("USB camera permission not granted."); }
+        });
+    }
+    @Override public synchronized void stop() {
+        running = false;
+        selected = -1;
+        CameraHelper h = helper; helper = null;
+        Surface owned = pipe; pipe = null;
+        if (h != null) {
+            try { h.setStateCallback(null); } catch (RuntimeException ignored) {}
+            if (owned != null) try { h.removeSurface(owned); } catch (RuntimeException ignored) {}
+            try { h.release(); } catch (RuntimeException ignored) {}
+        }
+        if (owned != null) owned.release();
+    }
+    @Override public void release() { stop(); }
+}
