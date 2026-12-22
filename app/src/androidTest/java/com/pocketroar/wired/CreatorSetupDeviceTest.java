@@ -24,6 +24,12 @@ public final class CreatorSetupDeviceTest {
                 Spinner platform = platform(views);
                 assertEquals("Kick", platform.getItemAtPosition(0));
                 assertEquals("TikTok LIVE · experimental", platform.getItemAtPosition(3));
+                platform.setSelection(0);
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
+                Spinner platform = platform(views);
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertEquals(2,fields.size());
                 fields.get(0).setText("https://invalid.example");
@@ -34,7 +40,9 @@ public final class CreatorSetupDeviceTest {
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
                 assertEquals(3,platform(views).getSelectedItemPosition());
-                for (View v:views) if (v instanceof EditText f) assertEquals(0,f.length());
+                List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
+                assertNotEquals("https://invalid.example",fields.get(0).getText().toString());
+                assertNotEquals("fake_test_value",fields.get(1).getText().toString());
                 assertTrue(views.stream().filter(v -> v instanceof TextView).map(v -> ((TextView)v).getText().toString())
                     .anyMatch(t -> t.contains("eligible LIVE Center")));
                 assertTrue(views.stream().filter(v -> v instanceof Button).map(v -> (Button)v)

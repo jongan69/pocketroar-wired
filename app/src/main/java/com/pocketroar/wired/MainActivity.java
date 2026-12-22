@@ -40,7 +40,8 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats;
     private SurfaceView preview;
-    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup;
+    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination;
+    private DestinationVault vault;
     private TextView platformNote;
     private static final int MINT = Color.rgb(94,242,186);
     private static final int MUTED = Color.rgb(165,180,185);
@@ -59,6 +60,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
         labAvailable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        vault = new DestinationVault(getApplicationContext());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(Color.rgb(18,22,26));
@@ -95,6 +97,8 @@ public final class MainActivity extends Activity {
         root.addView(settings, new LinearLayout.LayoutParams(0, -1, 2));
         destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
             new String[]{"Kick","Custom RTMPS"});
+        String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
+        destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
         options.addView(section("DESTINATION"));
         options.addView(destination);
         platformNote = new TextView(this);
@@ -113,9 +117,34 @@ public final class MainActivity extends Activity {
             }
         });
         server = field("Server URL (from platform dashboard)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        key = field("Stream key (not saved)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key = field("Stream key (encrypted on device)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         options.addView(server);
         options.addView(key);
+        LinearLayout credentialsRow = new LinearLayout(this);
+        saveDestination = button("Save");
+        forgetDestination = button("Forget");
+        credentialsRow.addView(saveDestination,new LinearLayout.LayoutParams(0,-2,1));
+        credentialsRow.addView(forgetDestination,new LinearLayout.LayoutParams(0,-2,1));
+        options.addView(credentialsRow);
+        saveDestination.setOnClickListener(v -> {
+            if (engine != null || !DestinationVault.eligible(mode())) return;
+            try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
+            catch (IllegalArgumentException e) { put(e.getMessage()); return; }
+            put(vault.save(mode(),server.getText().toString(),key.getText().toString(),labAvailable)
+                ? "Destination saved securely on this phone." : "Could not save the destination. Streaming still works.");
+        });
+        forgetDestination.setOnClickListener(v -> {
+            if (engine != null || !DestinationVault.eligible(mode())) return;
+            new AlertDialog.Builder(this).setTitle("Forget this destination?")
+                .setMessage("Only the locally saved URL and key for this platform are removed. Your provider key is not reset.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Forget",(dialog,which) -> {
+                    if (vault.forget(mode())) {
+                        server.setText(""); key.setText("");
+                        put("Saved destination removed from this phone.");
+                    } else put("Unable to forget the destination; retry when the phone is unlocked.");
+                }).show();
+        });
         quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
@@ -170,7 +199,13 @@ public final class MainActivity extends Activity {
                 });
                 creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
                 // A destination switch must not carry a previous platform's credentials.
-                server.setText(""); key.setText("");
+                if (DestinationVault.eligible(mode()))
+                    getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
+                DestinationVault.Destination savedDestination = vault.load(mode(),labAvailable);
+                server.setText(savedDestination == null ? "" : savedDestination.server());
+                key.setText(savedDestination == null ? "" : savedDestination.key());
+                saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
+                forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
@@ -267,6 +302,8 @@ public final class MainActivity extends Activity {
         connect.setEnabled(idle);
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
+        saveDestination.setEnabled(idle);
+        forgetDestination.setEnabled(idle);
         go.setEnabled(state == State.READY);
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
@@ -353,7 +390,12 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Start broadcast",(dialog,which) -> launch(g,path)).show();
+            .setPositiveButton("Start broadcast",(dialog,which) -> {
+                if (g != generation || state != State.READY || mode() != m) return;
+                // The explicit start also opts into the owner's requested local destination recall.
+                vault.save(m,server.getText().toString(),key.getText().toString(),labAvailable);
+                launch(g,path);
+            }).show();
     }
     private void launch(int g,String path) {
         if (g != generation || engine == null || state != State.READY) return;
