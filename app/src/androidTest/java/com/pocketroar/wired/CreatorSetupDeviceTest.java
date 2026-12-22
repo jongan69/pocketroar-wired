@@ -15,6 +15,8 @@ import static org.junit.Assert.*;
 public final class CreatorSetupDeviceTest {
     @Test public void experimentalDestinationDoesNotReuseAnotherPlatformsCredentials() {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        var prefs = inst.getTargetContext().getSharedPreferences("wired-ui", android.content.Context.MODE_PRIVATE);
+        String originalPlatform = prefs.getString("platform", null);
         MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
@@ -32,6 +34,8 @@ public final class CreatorSetupDeviceTest {
                 Spinner platform = platform(views);
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertEquals(2,fields.size());
+                assertTrue(draftButton(a, views).isShown());
+                assertTrue(draftButton(a, views).isEnabled());
                 fields.get(0).setText("https://invalid.example");
                 fields.get(1).setText("fake_test_value");
                 platform.setSelection(3);
@@ -40,6 +44,7 @@ public final class CreatorSetupDeviceTest {
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
                 assertEquals(3,platform(views).getSelectedItemPosition());
+                assertFalse(draftButton(a, views).isShown());
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertNotEquals("https://invalid.example",fields.get(0).getText().toString());
                 assertNotEquals("fake_test_value",fields.get(1).getText().toString());
@@ -48,8 +53,20 @@ public final class CreatorSetupDeviceTest {
                 assertTrue(views.stream().filter(v -> v instanceof Button).map(v -> (Button)v)
                     .anyMatch(b -> b.getText().toString().equals("Go live") && !b.isEnabled()));
             });
-        } finally { inst.runOnMainSync(a::finish); }
+        } finally {
+            inst.runOnMainSync(a::finish);
+            inst.waitForIdleSync();
+            var edit = prefs.edit();
+            if (originalPlatform == null) edit.remove("platform"); else edit.putString("platform", originalPlatform);
+            edit.commit();
+        }
     }
+    private static Button draftButton(MainActivity activity, List<View> views) {
+        return views.stream().filter(Button.class::isInstance).map(Button.class::cast)
+            .filter(b -> activity.getString(R.string.kick_draft_action).contentEquals(b.getText()))
+            .findFirst().orElseThrow();
+    }
+
     private static Spinner platform(List<View> views) {
         return views.stream().filter(v -> v instanceof Spinner).map(v ->(Spinner)v)
             .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();

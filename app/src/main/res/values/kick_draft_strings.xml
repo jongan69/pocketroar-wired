@@ -1,0 +1,15 @@
+<resources>
+    <string name="kick_draft_action">Draft Kick metadata</string>
+    <string name="kick_draft_heading">Kick metadata draft</string>
+    <string name="kick_draft_local_only">Saved only on this phone. Set live metadata in the official Kick dashboard; this draft does not update your channel. Leave fields blank to omit them.</string>
+    <string name="kick_draft_platform_note">Verified video path. Draft metadata locally, then set it in the official Kick dashboard.</string>
+    <string name="kick_draft_title">Stream title (optional)</string>
+    <string name="kick_draft_category">Numeric Kick category ID (optional)</string>
+    <string name="kick_draft_tags">Up to 10 tags, separated by commas (optional)</string>
+    <string name="kick_draft_clear_tags">Draft an explicit tag clear</string>
+    <string name="kick_draft_save">Save locally</string>
+    <string name="kick_draft_saved">Local draft saved. Nothing was sent to Kick.</string>
+    <string name="kick_draft_preview">Preview payload</string>
+    <string name="kick_draft_preview_empty">Enter a title, category ID, or tags to preview.</string>
+    <string name="kick_draft_payload_title">Unsigned API preview · not sent</string>
+</resources>
