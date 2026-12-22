@@ -24,6 +24,12 @@ final class RecoveryInputReadiness {
         return true;
     }
 
+    boolean eligibleForOutput(long nowMs) {
+        State state = state(nowMs);
+        return state == State.DRAWABLE || state == State.LIVE;
+    }
+
+    /** Call only after both GL draw and EGL swap succeeded. */
     boolean presented(long nowMs) {
         if (state(nowMs) != State.DRAWABLE) return false;
         presented = true;

@@ -2,6 +2,10 @@ package com.pocketroar.wired;
 
 import android.app.Instrumentation;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.pedro.common.ConnectChecker;
@@ -24,21 +28,21 @@ public final class BridgeLabDeviceTest {
         assumeTrue("Requires a debug lab build", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
 
         try (PrivatePublisher lab = new PrivatePublisher()) {
-            BridgeLabSource bridge = lab.bridge;
+            StableCameraCompositor bridge = lab.bridge;
             RtmpStream stream = lab.stream;
             lab.qualifyOriginalMarker();
             long beforeSlate = stream.getStreamClient().getSentVideoFrames();
             long beginning = SystemClock.elapsedRealtime();
             bridge.delayReplacement(9000);
-            await("slate started", 1500, bridge, lab.failed, () -> bridge.presented() == BridgeLabSource.Phase.SLATE);
+            await("slate started", 1500, bridge, lab.failed, () -> bridge.presented() == StableCameraCompositor.Phase.SLATE);
             await("slate advanced beyond 7 seconds", 8500, bridge, lab.failed,
                 () -> SystemClock.elapsedRealtime() - beginning >= 7800
-                    && bridge.presented() == BridgeLabSource.Phase.SLATE
+                    && bridge.presented() == StableCameraCompositor.Phase.SLATE
                     && bridge.phaseFrames() > 140 && stream.getStreamClient().getSentVideoFrames() > beforeSlate + 100);
             assertEquals(0, bridge.cutovers());
 
             await("latched replacement rendered", 3500, bridge, lab.failed,
-                () -> bridge.presented() == BridgeLabSource.Phase.REPLACEMENT && bridge.phaseFrames() >= 3);
+                () -> bridge.presented() == StableCameraCompositor.Phase.REPLACEMENT && bridge.phaseFrames() >= 3);
             lab.keyframe();
             long afterCut = stream.getStreamClient().getSentVideoFrames();
             await("replacement frames sent", 2500, bridge, lab.failed,
@@ -54,18 +58,18 @@ public final class BridgeLabDeviceTest {
             "true".equals(InstrumentationRegistry.getArguments().getString("bridge_timeout_lab")));
         assumeTrue("Requires a debug lab build", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
         try (PrivatePublisher lab = new PrivatePublisher()) {
-            BridgeLabSource bridge = lab.bridge;
+            StableCameraCompositor bridge = lab.bridge;
             RtmpStream stream = lab.stream;
             lab.qualifyOriginalMarker();
             bridge.showSlate();
             await("slate shown", 1500, bridge, lab.failed,
-                () -> bridge.presented() == BridgeLabSource.Phase.SLATE);
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE);
             long sent = stream.getStreamClient().getSentVideoFrames();
             bridge.warmWithoutFrames(9000);
             await("pending candidate", 2000, bridge, lab.failed, bridge::candidatePending);
             await("empty candidate disposed", 11_000, bridge, lab.failed, () -> !bridge.candidatePending()
                 && "Candidate timed out without a drawable frame".equals(bridge.candidateResult()));
-            assertEquals(BridgeLabSource.Phase.SLATE, bridge.presented());
+            assertEquals(StableCameraCompositor.Phase.SLATE, bridge.presented());
             assertEquals(0, bridge.cutovers());
             assertEquals(1, lab.connected.get());
             assertTrue(stream.getStreamClient().getSentVideoFrames() > sent + 100);
@@ -78,7 +82,7 @@ public final class BridgeLabDeviceTest {
             "true".equals(InstrumentationRegistry.getArguments().getString("bridge_uvc_lab")));
         assumeTrue("Requires a debug lab build", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
         try (PrivatePublisher lab = new PrivatePublisher()) {
-            BridgeLabSource bridge = lab.bridge;
+            StableCameraCompositor bridge = lab.bridge;
             RtmpStream stream = lab.stream;
             Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
             CameraRecovery.Identity first = UsbCameraSource.soleCamera(app);
@@ -86,14 +90,14 @@ public final class BridgeLabDeviceTest {
             lab.qualifyOriginalMarker();
             bridge.showSlate();
             await("slate shown", 1500, bridge, lab.failed,
-                () -> bridge.presented() == BridgeLabSource.Phase.SLATE);
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE);
             bridge.warmUsb(app, first, 9000);
             await("first camera texture", 12_000, bridge, lab.failed, () -> bridge.cutovers() == 1);
             lab.keyframe();
 
             // Operator disconnects the first camera after this marker is visible at the receiver.
             await("camera detached or stopped delivering frames", 30_000, bridge, lab.failed,
-                () -> bridge.presented() == BridgeLabSource.Phase.SLATE && UsbCameraSource.soleCamera(app) == null);
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE && UsbCameraSource.soleCamera(app) == null);
             long slateStart = stream.getStreamClient().getSentVideoFrames();
             await("wait for one camera on the slate", 30_000, bridge, lab.failed,
                 () -> UsbCameraSource.soleCamera(app) != null
@@ -111,14 +115,53 @@ public final class BridgeLabDeviceTest {
         }
     }
 
+    @Test public void configuredStaticSlateUsesPrivateFactoryAndNoCameraOrMic() {
+        assumeTrue("Explicitly opt into private static slate test with -e bridge_static_lab true",
+            "true".equals(InstrumentationRegistry.getArguments().getString("bridge_static_lab")));
+        assumeTrue("Requires a debug lab build", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
+        Handler ui = new Handler(Looper.getMainLooper());
+        AtomicInteger slateSwaps = new AtomicInteger();
+        AtomicReference<String> failure = new AtomicReference<>();
+        StableCameraCompositor.Observer observer = new StableCameraCompositor.Observer() {
+            @Override public void cameraPresented(CameraRecovery.Identity ignored) { failure.set("Unexpected camera"); }
+            @Override public void slatePresented() { slateSwaps.incrementAndGet(); }
+            @Override public void failure(String reason) { failure.set(reason); }
+        };
+        assertThrows(IllegalArgumentException.class,
+            () -> StableCameraCompositor.privateLab(StreamPolicy.Mode.KICK, null, ui, observer));
+        Bitmap graphic = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
+        graphic.eraseColor(Color.MAGENTA);
+        StableCameraCompositor compositor = StableCameraCompositor.privateLab(
+            StreamPolicy.Mode.LAB, graphic, ui, observer);
+        try (PrivatePublisher lab = new PrivatePublisher(compositor)) {
+            await("slate presented over private RTMP", 10_000, compositor, failure,
+                () -> lab.connected.get() == 1 && slateSwaps.get() == 1
+                    && lab.stream.getStreamClient().getSentVideoFrames() > 20);
+            lab.keyframe();
+            long before = lab.stream.getStreamClient().getSentVideoFrames();
+            await("same source continued sending slate", 4500, compositor, failure,
+                () -> lab.stream.getStreamClient().getSentVideoFrames() > before + 75);
+            assertEquals(StableCameraCompositor.Phase.SLATE, compositor.presented());
+            assertEquals(0, compositor.cutovers());
+            assertSame(compositor, lab.stream.getVideoSource());
+        } finally {
+            graphic.recycle();
+        }
+        assertFalse(compositor.isRunning());
+        assertEquals(1, slateSwaps.get());
+    }
+
     private static final class PrivatePublisher implements AutoCloseable {
         private final Instrumentation inst = InstrumentationRegistry.getInstrumentation();
-        final BridgeLabSource bridge = new BridgeLabSource();
+        final StableCameraCompositor bridge;
         final AtomicInteger connected = new AtomicInteger();
         final AtomicReference<String> failed = new AtomicReference<>();
         RtmpStream stream;
 
-        PrivatePublisher() {
+        PrivatePublisher() { this(StableCameraCompositor.fixture()); }
+
+        PrivatePublisher(StableCameraCompositor bridge) {
+            this.bridge = bridge;
             String endpoint = StreamPolicy.endpoint(StreamPolicy.Mode.LAB,
                 "rtmp://127.0.0.1:19355/live", "wired-bridge-test", true);
             inst.runOnMainSync(() -> {
@@ -145,7 +188,7 @@ public final class BridgeLabDeviceTest {
 
         void qualifyOriginalMarker() {
             await("original marker sent", 10_000, bridge, failed,
-                () -> connected.get() == 1 && bridge.presented() == BridgeLabSource.Phase.ORIGINAL
+                () -> connected.get() == 1 && bridge.presented() == StableCameraCompositor.Phase.ORIGINAL
                     && stream.getStreamClient().getSentVideoFrames() > 20);
             // Preserve bbf3c2e: initial codec IDR may precede receiver acceptance.
             keyframe();
@@ -165,7 +208,7 @@ public final class BridgeLabDeviceTest {
         }
     }
 
-    private static void await(String state, long maxMs, BridgeLabSource bridge,
+    private static void await(String state, long maxMs, StableCameraCompositor bridge,
                               AtomicReference<String> failure, BooleanSupplier ready) {
         long limit = SystemClock.elapsedRealtime() + maxMs;
         while (SystemClock.elapsedRealtime() < limit) {

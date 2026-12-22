@@ -71,3 +71,35 @@ The pinned [RootEncoder 2.8.2 MicrophoneSource](https://github.com/pedroSG94/Roo
 The instrumentation-only adapter owns the recorder and can be supplied **once when constructing** the private-lab RootEncoder publisher. It owns no AAC encoder; the normal RootEncoder AudioSource PCM callback continues feeding the same encoder for verified audio and silence. It is not wired to any Activity, settings, USB fixture or instrumentation method that calls start. It only accepts the exact fixed loopback fixture endpoint, is absent from application APKs, and starts forwarding silence. Real PCM would additionally require an explicit user action, one verified built-in microphone route before/after the read on the actual recorder, and evidence that one input buffer's worth of frames has drained on the now-stable route. Unknown/external/ambiguous routes, any routing-change callback, manual mute or Stop latch silence; observing the prior device return never unmutes. Camera loss preserves authorization only if the separately requested mic-on-slate option is true and the current route still verifies. No source swap is involved when camera video changes.
 
 This does not prove instantaneous downstream muting: Android delivers route notifications asynchronously, HAL buffers can straddle route changes, and previously handed-off PCM may still be in RootEncoder's encoder or sender queue. The adapter discards the current block when either observed guard fails, zeros following frames, requires a stable-buffer drain before any *new explicit* enable, and does not inspect or log audio content. Physical qualification must place distinguishable signals near the phone and USB/Bluetooth mic during a private capture, verify the phone-only signal and the size of the mute-to-receiver tail, check user mute/Stop and permission loss, and inspect AAC PTS/continuity over a long switch test. Also measure CPU and partial reads; the simple fixed 10 ms nonblocking reads intentionally substitute silence on short reads and are not a production-quality latency guarantee. If any external pulse reaches the fixture output or the route API is unreliable on a target phone, keep this feature disabled there. No microphone, device, receiver or relay was run for this implementation.
+### Reusable compositor (not wired to the Activity)
+
+`StableCameraCompositor.privateLab(...)` is a debug/private-Wi-Fi-only RootEncoder
+video source. It starts on an opaque, clocked slate (the selected image, if
+provided). The publisher owns one video source for its entire lifetime.
+`warmUsb` stages one caller-selected device identity on a separate fresh
+SurfaceTexture/BufferQueue for 1–30 seconds. A RAW UVC callback does not cut
+over: only a new positive texture timestamp, a successful external-texture
+draw, and a successful output swap can signal camera-ready. Loss, stalled
+frames, a failed candidate draw, or deadline expiry returns output to slate.
+This source does not auto-select or retry another camera. A deliberate switch
+uses `showSlate()` and a separate caller-approved candidate. Stop invalidates
+the worker before it retires the candidate; stale worker/input callbacks
+cannot activate a new source.
+
+The existing opt-in receiver tests now use the same compositor with the
+instrumentation marker inputs. A separate `bridge_static_lab` case uses an
+explicit selected graphic through the real private factory and SilenceAudioSource
+and checks that the same source continues publishing on the private receiver.
+The markers and empty input modes are not available from the real factory.
+
+This does **not** enable hot-swap in MainActivity. Integration still needs a
+single private-only route from preview through Stop, audio held safely **before**
+the first slate frame with no automatic mic resume, and the existing overall
+recovery deadline/explicit model selection. The Activity must never route a
+compositor session to any public destination. Actual handset/receiver
+validation must still cover Sony and DJI output crops/colors, device detach
+and stalls, deliberate swaps in each direction, selected slate pixels,
+continuous decoded output and timestamps, and no capture or publisher revival
+after Stop. An in-flight EGL swap cannot be cancelled; an overdue swap never
+signals ready, and the next submitted output is slate. An output EGL failure
+is terminal, rather than silently rebuilding the active publisher.

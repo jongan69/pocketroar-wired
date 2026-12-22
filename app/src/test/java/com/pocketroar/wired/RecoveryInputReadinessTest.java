@@ -28,6 +28,23 @@ public class RecoveryInputReadinessTest {
         assertFalse(unswapped.presented(9000));
     }
 
+    @Test public void drawnButUnswappedFrameKeepsSlateAndCannotEscapeTheDeadline() {
+        var input = new RecoveryInputReadiness(100, 1000);
+        assertFalse(input.eligibleForOutput(50));
+        assertTrue(input.latch(10, 90));
+        assertTrue(input.eligibleForOutput(99));
+        // Selecting/drawing a candidate must not itself mark it live.
+        assertEquals(DRAWABLE, input.state(99));
+        assertFalse(input.eligibleForOutput(100));
+        assertFalse(input.presented(100));
+        var retry = new RecoveryInputReadiness(200, 1000);
+        assertEquals(WARMING, retry.state(101));
+        assertFalse(input.latch(11, 101));
+        assertTrue(retry.latch(1, 102)); // fresh queue may restart its timestamp
+        assertTrue(retry.presented(103));
+        assertFalse(retry.presented(104)); // first successful swap is the only promotion
+    }
+
     @Test public void liveFrameRenewsStallTimerButStopAlwaysWins() {
         var input = new RecoveryInputReadiness(9000, 1000);
         assertTrue(input.latch(1, 100));
@@ -36,6 +53,7 @@ public class RecoveryInputReadinessTest {
         assertEquals(LIVE, input.state(2098));
         input.close();
         assertEquals(CLOSED, input.state(2098));
+        assertFalse(input.eligibleForOutput(2098));
         assertFalse(input.latch(3, 2098));
         assertFalse(input.presented(2098));
     }
