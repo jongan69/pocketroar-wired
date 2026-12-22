@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats;
     private SurfaceView preview;
-    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination;
+    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, quickLab;
     private DestinationVault vault;
     private TextView platformNote;
     private static final int MINT = Color.rgb(94,242,186);
@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
     private EditText server, key;
     private Spinner destination, quality;
     private CheckBox pattern;
-    private boolean pendingStart, everSent, activeSynthetic;
+    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
     private long reportedBitrate;
     private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
-        labAvailable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        labAvailable = BuildConfig.WIRED_DEBUG_MODE && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         vault = new DestinationVault(getApplicationContext());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
@@ -126,6 +126,10 @@ public final class MainActivity extends Activity {
         credentialsRow.addView(saveDestination,new LinearLayout.LayoutParams(0,-2,1));
         credentialsRow.addView(forgetDestination,new LinearLayout.LayoutParams(0,-2,1));
         options.addView(credentialsRow);
+        quickLab = button("Connect & start private test");
+        quickLab.setVisibility(View.GONE);
+        options.addView(quickLab);
+        quickLab.setOnClickListener(v -> quickStartLab());
         saveDestination.setOnClickListener(v -> {
             if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
             try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
@@ -175,6 +179,7 @@ public final class MainActivity extends Activity {
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
 
         connect.setOnClickListener(v -> {
+            pendingLabStart = false;
             if (missingPermission()) {
                 pendingStart = true;
                 requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO}, PERMS);
@@ -204,8 +209,12 @@ public final class MainActivity extends Activity {
                 if (DestinationVault.eligible(mode()))
                     getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
                 DestinationVault.Destination savedDestination = vault.load(mode(),labAvailable);
-                server.setText(savedDestination == null ? "" : savedDestination.server());
-                key.setText(savedDestination == null ? "" : savedDestination.key());
+                LabDefaults defaults = mode() == StreamPolicy.Mode.LAB
+                    ? LabDefaults.validated(labAvailable,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY) : null;
+                server.setText(defaults != null ? defaults.server() : savedDestination == null ? "" : savedDestination.server());
+                key.setText(defaults != null ? defaults.key() : savedDestination == null ? "" : savedDestination.key());
+                quickLab.setVisibility(labAvailable && mode() == StreamPolicy.Mode.LAB ? View.VISIBLE : View.GONE);
+                if (mode() != StreamPolicy.Mode.LAB) pendingLabStart = false;
                 saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
@@ -254,7 +263,7 @@ public final class MainActivity extends Activity {
         if (code == PERMS && pendingStart) {
             pendingStart = false;
             if (!missingPermission()) prepare();
-            else put("Camera and microphone permission are required.");
+            else { pendingLabStart = false; put("Camera and microphone permission are required."); }
         }
     }
 
@@ -319,6 +328,7 @@ public final class MainActivity extends Activity {
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
         go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
+        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         overlay.setEnabled(idle);
@@ -329,15 +339,28 @@ public final class MainActivity extends Activity {
         key.setEnabled(editable);
     }
 
+    private void quickStartLab() {
+        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
+        try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
+        catch (IllegalArgumentException e) { put(e.getMessage()); return; }
+        if (state == State.READY) { requestStart(); return; }
+        if (!preview.getHolder().getSurface().isValid()) { put("Wait for the preview to appear, then retry private test."); return; }
+        pendingLabStart = true;
+        if (missingPermission()) {
+            pendingStart = true;
+            requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO},PERMS);
+        } else prepare();
+    }
+
     private void prepare() {
-        if (engine != null || !preview.getHolder().getSurface().isValid()) return;
+        if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
         final boolean synthetic = labAvailable && pattern.isChecked();
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
-            put("Select Private Wi-Fi lab to use synthetic video."); return;
+            pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
         }
         int overlayMode = overlay.getSelectedItemPosition();
         if (overlayMode == 2 && chosenImage == null) {
-            put("Choose a custom graphic or select Overlay off."); return;
+            pendingLabStart = false; put("Choose a custom graphic or select Overlay off."); return;
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
@@ -392,6 +415,9 @@ public final class MainActivity extends Activity {
         state = State.READY;
         put(message);
         controls();
+        boolean startLab = pendingLabStart;
+        pendingLabStart = false;
+        if (startLab && labAvailable && mode() == StreamPolicy.Mode.LAB) requestStart();
     }
     private void requestStart() {
         if (state != State.READY || engine == null) return;
@@ -486,6 +512,8 @@ public final class MainActivity extends Activity {
         engine = null;
         state = State.STOPPED;
         activeSynthetic = false;
+        pendingLabStart = false;
+        pendingStart = false;
         if (old != null) {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
             try { old.release(); } catch (RuntimeException ignored) {}
@@ -495,6 +523,7 @@ public final class MainActivity extends Activity {
         controls();
     }
     @Override protected void onStop() {
+        pendingLabStart = false;
         if (engine != null) reset("App left the foreground. Stream stopped.");
         super.onStop();
     }
