@@ -32,6 +32,8 @@ public final class CreatorSetupDeviceTest {
                 Spinner platform = platform(views);
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertEquals(2,fields.size());
+                assertTrue(draftButton(a, views).isShown());
+                assertTrue(draftButton(a, views).isEnabled());
                 fields.get(0).setText("https://invalid.example");
                 fields.get(1).setText("fake_test_value");
                 platform.setSelection(3);
@@ -40,6 +42,7 @@ public final class CreatorSetupDeviceTest {
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
                 assertEquals(3,platform(views).getSelectedItemPosition());
+                assertFalse(draftButton(a, views).isShown());
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertNotEquals("https://invalid.example",fields.get(0).getText().toString());
                 assertNotEquals("fake_test_value",fields.get(1).getText().toString());
@@ -50,6 +53,12 @@ public final class CreatorSetupDeviceTest {
             });
         } finally { inst.runOnMainSync(a::finish); }
     }
+    private static Button draftButton(MainActivity activity, List<View> views) {
+        return views.stream().filter(Button.class::isInstance).map(Button.class::cast)
+            .filter(b -> activity.getString(R.string.kick_draft_action).contentEquals(b.getText()))
+            .findFirst().orElseThrow();
+    }
+
     private static Spinner platform(List<View> views) {
         return views.stream().filter(v -> v instanceof Spinner).map(v ->(Spinner)v)
             .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();

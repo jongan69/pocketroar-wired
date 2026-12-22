@@ -56,6 +56,7 @@ public final class MainActivity extends Activity {
     };
     private SurfaceView preview;
     private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, quickLab;
+    private Button kickDraft;
     private DestinationVault vault;
     private TextView platformNote;
     private Spinner overlay;
@@ -185,6 +186,14 @@ public final class MainActivity extends Activity {
                 catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
             }
         });
+        kickDraft = button(getString(R.string.kick_draft_action));
+        kickDraft.setVisibility(View.GONE);
+        addSpaced(options, kickDraft, 4);
+        kickDraft.setOnClickListener(v -> {
+            if (engine == null && mode() == StreamPolicy.Mode.KICK) {
+                new KickDraftEditor(this, () -> put(getString(R.string.kick_draft_saved))).show();
+            }
+        });
         server = field("From platform dashboard", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         key = field("Encrypted on this device", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         addCredential(options, "Server URL", server);
@@ -291,12 +300,13 @@ public final class MainActivity extends Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
                 if (creatorSetup == null || !canEditDestination()) return;
                 platformNote.setText(switch(mode()) {
-                    case KICK -> "Verified video path. Set stream title, category and audience in Kick until account linking is enabled.";
+                    case KICK -> getString(R.string.kick_draft_platform_note);
                     case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
                     case LAB -> "Debug-only receiver on your trusted Wi-Fi network.";
                     default -> "Specify an authorized secure RTMPS destination.";
                 });
                 creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
+                kickDraft.setVisibility(mode() == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
                 // A destination switch must not carry a previous platform's credentials.
                 if (DestinationVault.eligible(mode()))
                     getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
@@ -456,6 +466,7 @@ public final class MainActivity extends Activity {
         connect.setEnabled(idle);
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
+        kickDraft.setEnabled(idle);
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
