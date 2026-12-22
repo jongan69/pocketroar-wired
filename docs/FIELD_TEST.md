@@ -116,3 +116,46 @@ target/queue/FPS; check standard and large font sizes. Capture the receiver
 and verify no preview UI, letterbox matte, or status badge is encoded into
 the outgoing 720p video. Repeat on release without enabling a camera or
 broadcast; debug-only controls must not be visible.
+
+## Private synthetic uplink reconnect (experimental)
+
+Only the debug **Private Wi-Fi lab** with **Synthetic video** and an explicit
+**Reconnect after uplink loss** opt-in can retry. It also requires a plain
+RTMP private receiver and the app's original muted pattern/microphone pair.
+The option is off by default. Normal real-camera, RTMPS, public, and release
+flows keep the existing stop-on-failure behavior. Changing a selected
+destination is disabled while reconnecting, and the transport retries only
+the exact endpoint that was validated and explicitly started.
+
+The app requires the initial connection to have sent video, waits 1, 2, then
+4 seconds at most before transport retries, and allows at most three attempts
+over the entire explicitly started session. An outage expires after 15
+seconds even if a retry receives ingest acceptance but no new video. The
+app owns the backoff so Stop, unchecking the option, loss of foreground,
+permission loss, or surface destruction can fence pending work. The SDK
+still owns an already-running socket operation: Stop invokes normal SDK
+disconnect/cancellation, rather than restarting the engine. The status does
+not return to sending until fresh video packets are counted. This is a new
+RTMP publisher connection on the receiver, not an uninterrupted receiver
+session and not a buffer that replays lost content.
+
+Pinned RootEncoder 2.8.2's `RtmpStreamClient.reTry(0, reason, endpoint)`
+requests a keyframe and disconnects/reconnects only its transport; the
+local source and codecs stay allocated. The SDK's own discriminator mostly
+excludes malformed endpoints. The app allows only narrow, known socket I/O
+failure text from that version, and an unclassified failure, publish rejection,
+auth failure, or handshake/TLS error ends the stream. The exact failure strings
+and receiver continuity still require Android qualification.
+
+For physical qualification use a disposable trusted private RTMP receiver that
+accepts a second publish on the same path, preferably recording each
+connection separately. Grant the existing synthetic test permissions and run
+`LabReconnectDeviceTest` with instrumentation args `reconnect_lab=true`,
+`reconnect_receiver=rtmp://<private-receiver>:<port>/live`,
+`reconnect_key=<throwaway>`. The test terminates only its own loopback
+relay's connection, then checks new video counters on a second socket with the
+same app publisher/source, or zero additional sockets after Stop/revocation.
+Capture both receiver sessions and check decodable H.264 keyframes,
+silent AAC, monotonic timestamps within each session, and the actual gap.
+Also test repeated flapping, expiry, auth rejection, wrong destination,
+and pressing Home during backoff. Do not test on a public channel.
