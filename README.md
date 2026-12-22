@@ -64,3 +64,14 @@ JDK 17, Android SDK platform 36, configured SDK path, and the checked-in Gradle 
 Use a development Moto without unrelated active sessions for hardware tests. Review prompts and permissions on the handset. See [field testing](docs/FIELD_TEST.md), [architecture](docs/ARCHITECTURE.md), [release gates](docs/RELEASE_GATES.md), and [security](SECURITY.md).
 
 The original application code is intended under MIT; upstream libraries keep their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md). This does not grant permission or imply readiness to distribute a dependency-combined APK.
+
+---
+
+### Field notes for a lightweight IRL rig
+
+- **USB host / hub:** The Moto G Play (2024) did not enumerate the A6700 over a direct USB-C-to-C cable, but worked through a Satechi USB-C hub. This is specific to our tested phone/cable combination, not a universal hub requirement. Other compatible Android phones may connect directly; check actual preview before buying an adapter.
+- **Resolution:** Sony's A6700 USB 2.0 streaming mode is limited to 720p. USB 3.2 SuperSpeed (5 Gb/s) on both ends can enable higher native camera output, but Wired currently qualifies only 720p30. It will not upscale that input or claim 1080p/4K streaming support.
+- **Power and sound:** Start with a charged camera battery and Sony USB Power Supply Off. A hub draws power, so check battery and temperature; powered hubs need separate testing. The current encoder uses the **phone microphone**, not the camera's USB audio. Test microphone placement and A/V sync before a long stream.
+- **Uplink:** Wi-Fi-to-Kick playback is verified on this handset. Cellular service, network bonding, weak-signal recovery, long outdoor sessions and background operation are still separate qualification gates. Keep the app foregrounded, monitor dropped frames, and do a short private/controlled check before going live in the field.
+
+See Sony's [A6700 USB Streaming specifications](https://helpguide.sony.net/ilc/2320/v1/en/contents/211h_usb_streaming.html) and our [hardware compatibility notes](docs/SONY_USB_COMPATIBILITY.md).
