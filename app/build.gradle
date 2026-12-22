@@ -22,6 +22,12 @@ android {
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
     buildConfigField 'String', 'WIRED_LAB_KEY', '""'
   }
+  // Shared by the host and device tests only; never packaged in the app.
+  sourceSets {
+    test.java.srcDir "src/srtLab/java"
+    androidTest.java.srcDir "src/srtLab/java"
+  }
+
   buildFeatures { buildConfig true }
   buildTypes {
     debug {
