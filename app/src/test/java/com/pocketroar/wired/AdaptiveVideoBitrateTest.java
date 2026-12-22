@@ -26,6 +26,14 @@ public class AdaptiveVideoBitrateTest {
         }
         assertEquals(3_500_000, new AdaptiveVideoBitrate(3_500_000).target());
     }
+    @Test public void sustainedQueueProtectsAudioBudgetAgainstSuddenLinkDrop() {
+        var controller = new AdaptiveVideoBitrate(3_500_000);
+        controller.update(sample(3_000_000, 300_000, Throughput.INSUFFICIENT));
+        int limited = controller.update(sample(1_300_000, 300_000, Throughput.INSUFFICIENT));
+        assertTrue(limited <= 848_000 && limited >= AdaptiveVideoBitrate.MIN_VIDEO_BPS);
+        for(int i=0;i<3;i++) assertTrue(controller.update(sample(5_000_000,0,Throughput.SUFFICIENT)) <= limited);
+        assertTrue(controller.update(sample(5_000_000,0,Throughput.SUFFICIENT)) <= limited + 100_000);
+    }
     @Test public void recoveryDoesNotImmediatelyJumpBackToPreset() {
         var controller = new AdaptiveVideoBitrate(4_500_000);
         int reduced = controller.update(sample(2_000_000, 300_000, Throughput.INSUFFICIENT));

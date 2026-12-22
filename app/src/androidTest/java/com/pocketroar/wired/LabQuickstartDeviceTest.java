@@ -17,11 +17,14 @@ import static org.junit.Assert.*;
 
 /** Private lab quickstart; synthetic source keeps microphone muted. */
 public final class LabQuickstartDeviceTest {
-    @Test public void prefillAndOnePressStartAfterFrame() { runQuickstart(false,false); }
-    @Test public void adaptiveLowMotionStreamKeepsPreset() { runQuickstart(true,false); }
-    @Test public void adaptiveConstrainedHighMotion() { runQuickstart(true,true); }
-    @Test public void fixedConstrainedHighMotion() { runQuickstart(false,true); }
-    private void runQuickstart(boolean useAdaptive,boolean stress) {
+    @Test public void prefillAndOnePressStartAfterFrame() { runQuickstart(false,0); }
+    @Test public void adaptiveLowMotionStreamKeepsPreset() { runQuickstart(true,0); }
+    @Test public void adaptiveConstrainedHighMotion() { runQuickstart(true,1); }
+    @Test public void fixedConstrainedHighMotion() { runQuickstart(false,1); }
+    @Test public void adaptiveConstrainedMovingScene() { runQuickstart(true,2); }
+    @Test public void fixedConstrainedMovingScene() { runQuickstart(false,2); }
+    private void runQuickstart(boolean useAdaptive,int fixture) {
+        boolean stress=fixture!=0;
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
         assertNotNull(LabDefaults.validated(true,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY));
@@ -59,7 +62,7 @@ public final class LabQuickstartDeviceTest {
                 inst.runOnMainSync(()->{
                     RtmpStream engine=(RtmpStream)field(a,"engine");
                     assertTrue(((MicrophoneSource)engine.getAudioSource()).isMuted());
-                    engine.changeVideoSource(new StressPatternSource());
+                    engine.changeVideoSource(new StressPatternSource(fixture==2));
                 });
                 long started=SystemClock.elapsedRealtime();int[] min={Integer.MAX_VALUE};int[] samples={0};
                 for(int i=0;i<66;i++) {
@@ -74,7 +77,7 @@ public final class LabQuickstartDeviceTest {
                     });
                 }
                 assertTrue("Collected live sender samples",samples[0]>20);
-                if(useAdaptive)assertTrue("Constrained queue lowers target",min[0]<3_500_000 && min[0]>=AdaptiveVideoBitrate.MIN_VIDEO_BPS);
+                if(useAdaptive)assertTrue("Constrained high-motion queue lowers target; scene adapts only if queue builds",(fixture==2 || min[0]<3_500_000) && min[0]>=AdaptiveVideoBitrate.MIN_VIDEO_BPS);
                 else assertEquals(3_500_000,min[0]);
             } else SystemClock.sleep(useAdaptive ? 6000 : 1200);
             if (useAdaptive && !stress) inst.runOnMainSync(() -> assertTrue("Low-motion uncongested link keeps configured 3.5 Mb/s video target",
