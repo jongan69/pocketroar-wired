@@ -40,34 +40,50 @@ final class StreamPolicy {
     }
 
     static String endpoint(Mode mode, String server, String key, boolean debug) {
+        final URI uri;
+        String input = server.trim();
+        if (input.isEmpty()) throw new IllegalArgumentException("Enter the server URL from your dashboard.");
         try {
-            URI uri = new URI(server.trim());
-            String host = uri.getHost();
-            String scheme = uri.getScheme();
-            if (host == null || scheme == null || uri.getUserInfo() != null || uri.getRawFragment() != null
-                    || uri.getRawQuery() != null || uri.getPort() > 65535 || uri.getPort() == 0
-                    || !uri.getRawPath().matches("/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?"))
-                throw new IllegalArgumentException();
-            String h = host.toLowerCase(Locale.ROOT);
-            if (mode == Mode.LAB) {
-                if (!debug || !privateHost(h) || !("rtmp".equalsIgnoreCase(scheme) || "rtmps".equalsIgnoreCase(scheme)))
-                    throw new IllegalArgumentException();
-            } else {
-                if (!"rtmps".equalsIgnoreCase(scheme) || privateHost(h)) throw new IllegalArgumentException();
-                boolean kickHost = h.equals("kick.com") || h.endsWith(".kick.com")
-                    || h.endsWith(".global-contribute.live-video.net")
-                    || h.endsWith(".contribute.live-video.net");
-                if (mode == Mode.KICK && !kickHost) throw new IllegalArgumentException();
-            }
-            String k = key.trim();
-            if (!k.matches("[A-Za-z0-9_.~-]{1,240}") || k.equals(".") || k.equals(".."))
-                throw new IllegalArgumentException();
-            return uri.toASCIIString().replaceFirst("/$", "") + "/" + k;
+            uri = new URI(input);
         } catch (Exception ignored) {
-            // Never include the endpoint or user-supplied credentials in error messages.
-            throw new IllegalArgumentException(mode == Mode.LAB
-                ? "Use a private IPv4 RTMP server URL ending in /app and a separate test key."
-                : "Use the RTMPS server URL from your dashboard and put the stream key in its own field.");
+            throw new IllegalArgumentException("The server URL format is invalid. Copy it from your dashboard.");
         }
+        String host = uri.getHost();
+        String scheme = uri.getScheme();
+        String path = uri.getRawPath();
+        if (host == null || scheme == null || uri.getUserInfo() != null || uri.getRawFragment() != null
+                || uri.getRawQuery() != null || uri.getPort() > 65535 || uri.getPort() == 0)
+            throw new IllegalArgumentException("The server URL format is invalid. Copy the server, not the combined stream URL.");
+        String h = host.toLowerCase(Locale.ROOT);
+        String keyValue = key.trim();
+        if (keyValue.isEmpty()) throw new IllegalArgumentException("Enter the private stream key in the Stream key field.");
+        if (!keyValue.matches("[A-Za-z0-9_.~-]{1,240}") || keyValue.equals(".") || keyValue.equals(".."))
+            throw new IllegalArgumentException("The stream key format is invalid. Copy the actual key, not masked dots or a URL.");
+        if (mode == Mode.KICK) {
+            // Kick documents dashboard server URLs both with and without :443/app.
+            // Accept only the expected secure ingest host and application path;
+            // never silently send a key to a different host or concatenate it twice.
+            boolean kickHost = h.endsWith(".global-contribute.live-video.net")
+                || h.endsWith(".contribute.live-video.net");
+            if (!"rtmps".equalsIgnoreCase(scheme))
+                throw new IllegalArgumentException("Kick requires a secure rtmps:// server URL.");
+            if (!kickHost)
+                throw new IllegalArgumentException("This is not a recognized Kick ingest hostname. Copy the Stream URL in the Kick dashboard.");
+            if (!(path == null || path.isEmpty() || path.equals("/") || path.equals("/app") || path.equals("/app/")))
+                throw new IllegalArgumentException("For Kick, put only the server URL (optionally /app) in Server URL, and the key separately.");
+            int port = uri.getPort();
+            if (port != -1 && port != 443)
+                throw new IllegalArgumentException("Kick's RTMPS ingest uses port 443.");
+            return "rtmps://" + h + ":443/app/" + keyValue;
+        }
+        if (path == null || !path.matches("/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?"))
+            throw new IllegalArgumentException("The server URL needs an application path, such as /live.");
+        if (mode == Mode.LAB) {
+            if (!debug || !privateHost(h) || !("rtmp".equalsIgnoreCase(scheme) || "rtmps".equalsIgnoreCase(scheme)))
+                throw new IllegalArgumentException("The private Wi-Fi lab requires a local RTMP or RTMPS server.");
+        } else if (!"rtmps".equalsIgnoreCase(scheme) || privateHost(h)) {
+            throw new IllegalArgumentException("Custom public streaming requires a secure RTMPS endpoint.");
+        }
+        return uri.toASCIIString().replaceFirst("/$", "") + "/" + keyValue;
     }
 }

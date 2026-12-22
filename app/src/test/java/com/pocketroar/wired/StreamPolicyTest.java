@@ -14,6 +14,18 @@ public class StreamPolicyTest {
    assertEquals("rtmps://abc.global-contribute.live-video.net:443/app/demo_key",
        e(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net:443/app/", "demo_key", false));
  }
+ @Test public void kickDashboardBareHostAndOptionalPathNormalize() {
+   String key = "demo_key";
+   String expected = "rtmps://abc.global-contribute.live-video.net:443/app/demo_key";
+   for (String ending : new String[]{"", "/", "/app", "/app/", ":443", ":443/app"})
+     assertEquals(expected, e(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net" + ending, key, false));
+   bad(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net/app/demo_key", "demo_key", false);
+   bad(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net:1935/app", "demo_key", false);
+ }
+ @Test public void kickReportsSpecificInputIssueWithoutCredential() {
+   try { e(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net", "", false); fail("missing key"); }
+   catch (IllegalArgumentException err) { assertEquals("Enter the private stream key in the Stream key field.", err.getMessage()); }
+ }
  @Test public void kickRejectsPlainTextAndLookalike() {
    bad(StreamPolicy.Mode.KICK, "rtmp://abc.global-contribute.live-video.net/app", "secret", false);
    bad(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net.example.org/app", "secret", false);
