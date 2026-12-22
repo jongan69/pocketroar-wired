@@ -1,4 +1,13 @@
 plugins { id 'com.android.application' }
+
+// These defaults are disposable loopback fixtures, not provider credentials.
+// Override locally with WIRED_LAB_SERVER / WIRED_LAB_KEY (or Gradle properties).
+def debugFlag = providers.environmentVariable('WIRED_DEBUG_MODE').orElse(providers.gradleProperty('wiredDebugMode')).orElse('true').get()
+if (!(debugFlag in ['true','false'])) throw new GradleException('wiredDebugMode must be true or false')
+def labServer = providers.gradleProperty('wiredLabServer')
+    .orElse(providers.environmentVariable('WIRED_LAB_SERVER')).orElse('rtmp://127.0.0.1:19355/live').get()
+def labKey = providers.gradleProperty('wiredLabKey')
+    .orElse(providers.environmentVariable('WIRED_LAB_KEY')).orElse('wired-test').get()
 android {
   namespace 'com.pocketroar.wired'
   compileSdk 36
@@ -9,6 +18,17 @@ android {
     versionCode 1
     versionName '0.1.0-lab'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
+    buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
+    buildConfigField 'String', 'WIRED_LAB_KEY', '""'
+  }
+  buildFeatures { buildConfig true }
+  buildTypes {
+    debug {
+      buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
+      buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
+      buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
+    }
   }
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
