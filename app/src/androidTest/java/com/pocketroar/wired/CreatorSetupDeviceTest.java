@@ -1,0 +1,53 @@
+package com.pocketroar.wired;
+
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Test;
+import java.util.ArrayList;
+import java.util.List;
+import static org.junit.Assert.*;
+
+/** Device-only creator setup smoke; never opens the dashboard or starts a stream. */
+public final class CreatorSetupDeviceTest {
+    @Test public void experimentalDestinationDoesNotReuseAnotherPlatformsCredentials() {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
+            MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
+                Spinner platform = platform(views);
+                assertEquals("Kick", platform.getItemAtPosition(0));
+                assertEquals("TikTok LIVE · experimental", platform.getItemAtPosition(3));
+                List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
+                assertEquals(2,fields.size());
+                fields.get(0).setText("https://invalid.example");
+                fields.get(1).setText("fake_test_value");
+                platform.setSelection(3);
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
+                assertEquals(3,platform(views).getSelectedItemPosition());
+                for (View v:views) if (v instanceof EditText f) assertEquals(0,f.length());
+                assertTrue(views.stream().filter(v -> v instanceof TextView).map(v -> ((TextView)v).getText().toString())
+                    .anyMatch(t -> t.contains("eligible LIVE Center")));
+                assertTrue(views.stream().filter(v -> v instanceof Button).map(v -> (Button)v)
+                    .anyMatch(b -> b.getText().toString().equals("Go live") && !b.isEnabled()));
+            });
+        } finally { inst.runOnMainSync(a::finish); }
+    }
+    private static Spinner platform(List<View> views) {
+        return views.stream().filter(v -> v instanceof Spinner).map(v ->(Spinner)v)
+            .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();
+    }
+    private static void collect(View view,List<View> views) {
+        views.add(view);
+        if (view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) collect(group.getChildAt(i),views);
+    }
+}

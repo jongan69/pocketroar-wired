@@ -40,7 +40,10 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats;
     private SurfaceView preview;
-    private Button connect, go, stop, pickOverlay, checkUsb;
+    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup;
+    private TextView platformNote;
+    private static final int MINT = Color.rgb(94,242,186);
+    private static final int MUTED = Color.rgb(165,180,185);
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
@@ -59,38 +62,66 @@ public final class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(Color.rgb(18,22,26));
-        root.setPadding(16, 14, 16, 14);
+        root.setPadding(dp(12), dp(10), dp(12), dp(10));
 
         LinearLayout monitor = new LinearLayout(this);
         monitor.setOrientation(LinearLayout.VERTICAL);
         root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3));
+        TextView wordmark = new TextView(this);
+        wordmark.setText("POCKETROAR  /  WIRED");
+        wordmark.setTextColor(MINT);
+        wordmark.setTextSize(13);
+        wordmark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        wordmark.setLetterSpacing(0.10f);
+        monitor.addView(wordmark);
         headline = new TextView(this);
-        headline.setTextSize(18);
+        headline.setTextSize(16);
+        headline.setTextColor(Color.WHITE);
+        headline.setPadding(0,dp(6),0,dp(6));
         monitor.addView(headline, new LinearLayout.LayoutParams(-1, -2));
         preview = new SurfaceView(this);
         preview.setContentDescription("Wired camera preview");
         monitor.addView(preview, new LinearLayout.LayoutParams(-1,0,1));
         stats = new TextView(this);
-        stats.setTextSize(13);
+        stats.setTextSize(12);
+        stats.setTextColor(MUTED);
         monitor.addView(stats);
 
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
-        options.setPadding(12, 0, 0, 0);
+        options.setPadding(dp(10), 0, 0, 0);
         ScrollView settings = new ScrollView(this);
         settings.addView(options);
         root.addView(settings, new LinearLayout.LayoutParams(0, -1, 2));
-        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab"} :
+        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
             new String[]{"Kick","Custom RTMPS"});
+        options.addView(section("DESTINATION"));
         options.addView(destination);
+        platformNote = new TextView(this);
+        platformNote.setTextColor(MUTED);
+        platformNote.setTextSize(12);
+        options.addView(platformNote);
+        creatorSetup = button("Open creator setup");
+        options.addView(creatorSetup);
+        creatorSetup.setOnClickListener(v -> {
+            if (engine != null) return;
+            String url = mode() == StreamPolicy.Mode.KICK ? "https://dashboard.kick.com/channel/stream" :
+                mode() == StreamPolicy.Mode.TIKTOK ? "https://livecenter.tiktok.com/activity/obs_onboarding" : null;
+            if (url != null) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
+            }
+        });
         server = field("Server URL (from platform dashboard)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         key = field("Stream key (not saved)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         options.addView(server);
         options.addView(key);
         quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
         quality.setSelection(1);
+        options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
+        options.addView(section("GRAPHICS"));
         options.addView(overlay);
         pickOverlay = button("Choose graphic");
         options.addView(pickOverlay);
@@ -104,10 +135,10 @@ public final class MainActivity extends Activity {
         options.addView(pattern);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
-        connect = button("Connect source"); row.addView(connect);
-        go = button("Go live"); row.addView(go);
-        stop = button("Stop"); row.addView(stop);
-        options.addView(row);
+        connect = button("Connect source"); row.addView(connect,new LinearLayout.LayoutParams(0,-2,1.3f));
+        go = button("Go live"); go.setTextColor(MINT); row.addView(go,new LinearLayout.LayoutParams(0,-2,1f));
+        stop = button("Stop"); row.addView(stop,new LinearLayout.LayoutParams(0,-2,.8f));
+        monitor.addView(row);
         checkUsb = button("Check USB connection");
         options.addView(checkUsb);
         checkUsb.setOnClickListener(v -> put(SonyUsbSource.inspect(this)));
@@ -128,11 +159,33 @@ public final class MainActivity extends Activity {
                 if (engine != null) reset("Preview surface closed. Stream stopped.");
             }
         });
+        destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
+                if (creatorSetup == null) return;
+                platformNote.setText(switch(mode()) {
+                    case KICK -> "Verified video path. Set stream title, category and audience in Kick until account linking is enabled.";
+                    case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
+                    case LAB -> "Debug-only receiver on your trusted Wi-Fi network.";
+                    default -> "Specify an authorized secure RTMPS destination.";
+                });
+                creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
+                // A destination switch must not carry a previous platform's credentials.
+                server.setText(""); key.setText("");
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
         setContentView(root);
         put("Connect the Sony in USB Streaming mode, then tap Connect source.");
         controls();
     }
 
+    private int dp(float size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+    private TextView section(String value) {
+        TextView t = new TextView(this);
+        t.setText(value); t.setTextSize(11); t.setTextColor(MUTED); t.setLetterSpacing(0.13f);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); t.setPadding(0,dp(9),0,dp(3));
+        return t;
+    }
     private Spinner spinner(String[] items) {
         Spinner s = new Spinner(this);
         ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,items);
@@ -203,6 +256,7 @@ public final class MainActivity extends Activity {
         return switch(destination.getSelectedItemPosition()) {
             case 1 -> StreamPolicy.Mode.CUSTOM;
             case 2 -> StreamPolicy.Mode.LAB;
+            case 3 -> StreamPolicy.Mode.TIKTOK;
             default -> StreamPolicy.Mode.KICK;
         };
     }
@@ -212,6 +266,7 @@ public final class MainActivity extends Activity {
         boolean idle = engine == null;
         connect.setEnabled(idle);
         checkUsb.setEnabled(idle);
+        creatorSetup.setEnabled(idle);
         go.setEnabled(state == State.READY);
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
@@ -295,8 +350,8 @@ public final class MainActivity extends Activity {
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
-        new AlertDialog.Builder(this).setTitle("Start broadcasting?")
-            .setMessage("This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+        new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
+            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> launch(g,path)).show();
     }

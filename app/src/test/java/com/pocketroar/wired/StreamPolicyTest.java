@@ -30,6 +30,13 @@ public class StreamPolicyTest {
    bad(StreamPolicy.Mode.KICK, "rtmp://abc.global-contribute.live-video.net/app", "secret", false);
    bad(StreamPolicy.Mode.KICK, "rtmps://abc.global-contribute.live-video.net.example.org/app", "secret", false);
  }
+ @Test public void experimentalTikTokRequiresSecureOfficialDestinationAndDebugBuild() {
+   assertEquals("rtmps://ingest.tiktok.com/live/demo_key", e(StreamPolicy.Mode.TIKTOK,
+       "rtmps://ingest.tiktok.com/live", "demo_key", true));
+   bad(StreamPolicy.Mode.TIKTOK, "rtmps://ingest.tiktok.com/live", "demo_key", false);
+   bad(StreamPolicy.Mode.TIKTOK, "rtmp://ingest.tiktok.com/live", "demo_key", true);
+   bad(StreamPolicy.Mode.TIKTOK, "rtmps://ingest.tiktok.com.example.org/live", "demo_key", true);
+ }
  @Test public void privateLabOnlyInDebug() {
    assertEquals("rtmp://192.168.0.12:1935/live/test", e(StreamPolicy.Mode.LAB, "rtmp://192.168.0.12:1935/live", "test", true));
    bad(StreamPolicy.Mode.LAB, "rtmp://192.168.0.12:1935/live", "lab_key_marker_9ad", false);
