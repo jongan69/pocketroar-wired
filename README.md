@@ -2,7 +2,7 @@
 
 <img src="assets/banner.svg" alt="PocketRoar Wired — camera on a cable, phone on the uplink" width="100%">
 
-[![Android CI workflow](assets/ci-workflow.svg)](https://github.com/jongan69/pocketroar-wired/actions/workflows/verify.yml)
+[![Android verification](https://github.com/jongan69/pocketroar-wired/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/jongan69/pocketroar-wired/actions/workflows/verify.yml)
 
 **Physical proof:** Sony A6700 • Moto G Play (2024) • 720p30 • USB hub • Kick viewer playback.
 
@@ -34,7 +34,7 @@ A mirrorless-camera stream can offer real optical depth, manual exposure and the
 | Kick metadata / account linking / rolling chat | Official integration design; manual creator dashboard handoff until account-linking tests pass |
 | IRL cellular bonding, prolonged thermal endurance, automatic reconnect | Not validated; do not claim parity to a bonded backpack |
 
-## Quick start (private development build)
+## Quick start (development build)
 
 1. Set the A6700 to USB Streaming, 720p30, and USB Power Supply Off. Use the proven hub if the phone does not enumerate the camera directly.
 2. Connect the phone to Wi-Fi; open the app and select Kick or another supported destination. Enter the official RTMPS server and separate stream key. Save if you want to retain the destination.
