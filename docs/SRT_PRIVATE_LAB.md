@@ -1,10 +1,11 @@
-# Synthetic SRT transport spike (instrumentation only)
+# Private synthetic SRT lab
 
 This checks whether the pinned RootEncoder 2.8.2 caller can send synthetic 720p30
 H.264 and 48 kHz stereo AAC silence over SRT/MPEG-TS to a private listener. No new
 app dependency, UI, public destinations, credentials, camera or microphone. The
-fixture is opt-in and exists in the separate debug instrumentation APK only; its
-host parser also runs in unit tests. Production RTMP/RTMPS is unchanged.
+instrumentation fixture is opt-in. A non-exported developer screen is also
+available only in an explicitly enabled debug build. The screen and its controller
+are absent from release builds. Production RTMP/RTMPS is unchanged.
 
 [RootEncoder's pinned SrtStream][root-stream] and [SrtClient][root-client] provide
 the existing encoder and SRT caller. [Haivision SRT][srt] is the transport;
@@ -13,6 +14,31 @@ property of an SRT stream. BELABOX labels its public receiver component unsuppor
 This spike does not import srtla or qualify bonding,
 mobile failover, loss recovery, long sessions, glass-to-glass latency, physical
 sources, or publisher-platform interoperability.
+
+## Optional developer screen
+
+Build locally with `-PwiredSrtDebug=true` together with the usual debug lab
+setting. In Studio → Setup, open **Private SRT · synthetic only** while the
+other source is stopped. Enter the local listener IPv4 address, then tap
+**Start SRT test**. The screen does not save the address, accepts no credentials,
+and marks the session as sending only after the transport has written video.
+Stop ends the local session. Leaving the screen or changing Wi-Fi stops it with
+no automatic restart. The synthetic send window is capped at 60 seconds.
+The screen uses a Wi-Fi/default-route guard, not a forced per-socket interface
+binding: this experiment is for an isolated test LAN, not a security boundary
+or a multipath transport.
+
+To qualify the actual Studio entry and its Start/Stop controls, run the commands
+below using the opt-in debug and instrumentation APKs. Replace the device test
+class argument with:
+
+```sh
+-e class com.pocketroar.wired.SrtLabEntryDeviceTest
+```
+
+Its argument-free UI test checks that an ordinary build hides the entry, and that
+an opt-in build rejects a public address without opening a connection. The live
+synthetic Start/Stop test additionally requires `lab_srt_host` and a listener.
 
 ## Run the isolated Wi-Fi exercise
 

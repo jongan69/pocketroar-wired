@@ -4,6 +4,8 @@ plugins { id 'com.android.application' }
 // Override locally with WIRED_LAB_SERVER / WIRED_LAB_KEY (or Gradle properties).
 def debugFlag = providers.environmentVariable('WIRED_DEBUG_MODE').orElse(providers.gradleProperty('wiredDebugMode')).orElse('true').get()
 if (!(debugFlag in ['true','false'])) throw new GradleException('wiredDebugMode must be true or false')
+def srtDebugFlag = providers.gradleProperty('wiredSrtDebug').orElse('false').get()
+if (!(srtDebugFlag in ['true','false'])) throw new GradleException('wiredSrtDebug must be true or false')
 def labServer = providers.gradleProperty('wiredLabServer')
     .orElse(providers.environmentVariable('WIRED_LAB_SERVER')).orElse('rtmp://127.0.0.1:19355/live').get()
 def labKey = providers.gradleProperty('wiredLabKey')
@@ -19,18 +21,14 @@ android {
     versionName '0.1.0-lab'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
+    buildConfigField 'boolean', 'WIRED_SRT_DEBUG', 'false'
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
     buildConfigField 'String', 'WIRED_LAB_KEY', '""'
   }
-  // Shared by the host and device tests only; never packaged in the app.
-  sourceSets {
-    test.java.srcDir "src/srtLab/java"
-    androidTest.java.srcDir "src/srtLab/java"
-  }
-
   buildFeatures { buildConfig true }
   buildTypes {
     debug {
+      buildConfigField 'boolean','WIRED_SRT_DEBUG',srtDebugFlag
       buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
       buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
       buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
