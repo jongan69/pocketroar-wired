@@ -10,7 +10,7 @@ final class StreamPolicy {
     static final int KEYFRAME_SECONDS = 2;
     static final int MIC_HZ = 48000;
     static final int MIC_BITS = 128000;
-    enum Mode { KICK, CUSTOM, LAB }
+    enum Mode { KICK, CUSTOM, LAB, TIKTOK }
 
     private StreamPolicy() {}
 
@@ -78,6 +78,15 @@ final class StreamPolicy {
         }
         if (path == null || !path.matches("/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?"))
             throw new IllegalArgumentException("The server URL needs an application path, such as /live.");
+        if (mode == Mode.TIKTOK) {
+            if (!debug)
+                throw new IllegalArgumentException("TikTok LIVE is available only in the private engineering build.");
+            if (!"rtmps".equalsIgnoreCase(scheme))
+                throw new IllegalArgumentException("This TikTok test requires an official secure RTMPS server.");
+            if (!(h.endsWith(".tiktok.com") || h.endsWith(".tiktokv.com") || h.endsWith(".tiktokcdn.com")))
+                throw new IllegalArgumentException("Use the exact official TikTok LIVE Center server from your eligible account.");
+            return uri.toASCIIString().replaceFirst("/$", "") + "/" + keyValue;
+        }
         if (mode == Mode.LAB) {
             if (!debug || !privateHost(h) || !("rtmp".equalsIgnoreCase(scheme) || "rtmps".equalsIgnoreCase(scheme)))
                 throw new IllegalArgumentException("The private Wi-Fi lab requires a local RTMP or RTMPS server.");

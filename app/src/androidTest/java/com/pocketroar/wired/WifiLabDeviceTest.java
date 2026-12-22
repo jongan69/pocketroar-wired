@@ -27,13 +27,18 @@ public final class WifiLabDeviceTest {
             inst.runOnMainSync(() -> {
                 List<View> all = new ArrayList<>();
                 collect(a.getWindow().getDecorView(), all);
-                List<EditText> fields = new ArrayList<>();
                 for (View v : all) {
-                    if (v instanceof Spinner s && s.getCount()==3 &&
+                    if (v instanceof Spinner s && s.getCount()>=3 &&
                         "Private Wi-Fi lab".equals(s.getItemAtPosition(2))) s.setSelection(2);
                     if (v instanceof CheckBox box) box.setChecked(true);
-                    if (v instanceof EditText field) fields.add(field);
                 }
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> all = new ArrayList<>();
+                collect(a.getWindow().getDecorView(), all);
+                List<EditText> fields = new ArrayList<>();
+                for (View v : all) if (v instanceof EditText field) fields.add(field);
                 assertEquals(2,fields.size());
                 fields.get(0).setText(url); fields.get(1).setText(k);
                 button(a,"Connect source").performClick();
@@ -61,7 +66,7 @@ public final class WifiLabDeviceTest {
         while(SystemClock.uptimeMillis()<deadline) {
             inst.runOnMainSync(() -> {
                 List<View> all = new ArrayList<>(); collect(a.getWindow().getDecorView(),all);
-                for(View v:all) if(v instanceof TextView t) { headline[0]=t.getText().toString(); break; }
+                for(View v:all) if(v instanceof TextView t && t.getText().toString().contains(message)) { headline[0]=t.getText().toString(); break; }
             });
             if(headline[0].contains(message)) return;
             SystemClock.sleep(300);
