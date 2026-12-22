@@ -2,7 +2,8 @@ package com.pocketroar.wired;
 
 /** Experimental pre-encoder frame admission hysteresis. No encoded packet deletion. */
 final class AdaptiveFramePressure {
-    private static final int[] FPS = {30, 20, 15, 10};
+    private static final int[] FPS = {30, 20, 15, 10, 7, 5};
+    private static final int SOFT_FLOOR_LEVEL = 3;
     private int level, bad, clean;
     private long previousVideoDrops, previousAudioDrops;
 
@@ -16,7 +17,9 @@ final class AdaptiveFramePressure {
         long budget = Math.max(48_000, ((long) requestedVideoBps + StreamPolicy.MIC_BITS) / 32);
         if (dropped || queueBytes > budget) {
             clean = 0;
-            if (++bad >= 2 && level < FPS.length - 1) { level++; bad = 0; }
+            // Emergency cadence is reserved for a substantial backlog or actual packet loss.
+            int maxLevel = dropped || queueBytes > 4 * budget ? FPS.length - 1 : SOFT_FLOOR_LEVEL;
+            if (++bad >= 2 && level < maxLevel) { level++; bad = 0; }
         } else if (queueBytes < budget / 4) {
             bad = 0;
             if (++clean >= 8 && level > 0) { level--; clean = 0; }
