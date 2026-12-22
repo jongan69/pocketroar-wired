@@ -88,3 +88,18 @@ TikTok LIVE support is experimental and requires an official external encoder se
 ### Camera-disconnect recovery (debug qualification)
 
 Enable **Keep stream open during camera loss or swap** before connecting a real USB camera in the development build. Choose a 1-, 5-, or 20-minute timeout (default 20). The intended behavior is to hold the existing ingest with an opaque reconnecting slate and muted phone microphone. Automatic recovery attempts to reopen only the original vendor/product model; deliberate **Switch camera** allows a different sole UVC camera, or the original model after detach. The picture resumes only after a new frame. Manual Stop, foreground loss, ingest failure, packet stalls or expiry still end the stream; it never starts a replacement public session. The clocked slate/restore/Stop and shortened timeout passed private synthetic receiver tests on the Moto; physical cable-pull, camera swaps, real microphone restoration and sustained operation still require qualification. Production release builds retain stop-on-loss behavior.
+
+### One-press private testing
+
+Debug builds use the committed `wiredDebugMode=true` Gradle switch; set it
+to false with `WIRED_DEBUG_MODE=false` or `-PwiredDebugMode=false` to hide all test-only controls. Release
+variants always disable these controls and contain empty lab defaults. Debug
+only: set `WIRED_LAB_SERVER` and `WIRED_LAB_KEY` locally before building
+(or use `-PwiredLabServer=...` / `-PwiredLabKey=...`). The committed defaults
+are a loopback URL and non-secret fixture key, never production credentials.
+
+Choose **Private Wi-Fi lab** to prefill a valid private receiver. **Connect &
+start private test** explicitly prepares the selected camera, waits for a real
+frame, and starts only that private ingest. Synthetic test patterns are
+permitted solely in this lab. Ordinary Connect source remains preview-only;
+changing destinations, leaving the app, or Stop cancels pending quick-start.
