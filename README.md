@@ -5,12 +5,12 @@
 A wired Android encoder for IRL video. **Camera on a cable. Phone on the uplink.**
 Independent of PocketRoar's existing application; unofficial, not affiliated with Sony, Kick, or TikTok.
 
-**Status: private engineering build.** Do not change GitHub visibility, distribute a release APK, or market this as Kick-compatible until the [release gates](docs/RELEASE_GATES.md) close. The tested baseline is synthetic 720p30 from a physical Moto G Play (2024) to a trusted Wi-Fi receiver, not a Sony-to-Kick session.
+**Status: private engineering build.** Do not change GitHub visibility, distribute a release APK, or market this as Kick-compatible until the [release gates](docs/RELEASE_GATES.md) close. Physical Sony A6700 → Satechi USB-C hub → Moto G Play (2024) → private Wi-Fi receiver and independently viewed Kick 720p playback have been verified in short tests. Sustained quality, automatic account linking, chat and release qualification are not complete.
 
 ## What this build does
 
 - Uses a stock Sony camera in USB Streaming mode, a USB data cable, and Android USB host permission. No root, nearby network camera, laptop encoder, or vendor cloud is needed in the intended capture path.
-- Starts with H.264 1280×720, 30 fps, two-second keyframe target, three bitrate presets, and phone-mic AAC. The Moto has USB 2.0, so the A6700's native USB Streaming input is targeted at 720p. Actual Sony rock-solid capture remains a test gate.
+- Starts with H.264 1280×720, 30 fps, two-second keyframe target, three bitrate presets, and phone-mic AAC. The Moto has USB 2.0, so the A6700's native USB Streaming input is targeted at 720p. A short 30 fps physical test passed; sustained reliability and mobile uplink are still test gates.
 - Uses an actual USB-frame gate before enabling broadcast; no silent phone-camera or dummy-frame fallback. Stops on cable loss, connection failure, extended packet stall, or leaving the foreground. No unattended restart.
 - Has opt-in static watermark/custom graphic. Default is no overlay. No video-encoded chat, camera-side profile changes, screen capture, or analytics.
 - Takes an RTMPS server and stream key from the selected platform's dashboard. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md), not a destination preset.
