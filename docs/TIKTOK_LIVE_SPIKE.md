@@ -18,3 +18,9 @@
 - Rolling chat remains out of scope unless TikTok grants an official API with suitable scopes and read permissions. No unofficial gateways, polling hidden endpoints, or public enablement on research alone.
 
 A private lab build now exposes a TikTok target with an official LIVE Center link and explicit public-broadcast prompt. It accepts only secure RTMPS to a TikTok domain, and keeps credentials separate. These hostname-family checks are conservative and not proof that TikTok has issued an eligible URL. Further secure domain variants require provider evidence. No TikTok public broadcast has occurred. Release builds hide the experimental target.
+
+## Eligibility limitation and related research
+
+TikTok controls external encoder access per account. A creator may have LIVE access and excellent account standing without a LIVE server URL/key. PocketRoar cannot create eligibility or issue TikTok stream keys. Use the official LIVE Center with an eligible account; if the external encoder option is missing, use an officially supported creator workflow or request access through TikTok.
+
+Related third-party project: [Loukious/TikTokStreamKeyGenerator](https://github.com/Loukious/TikTokStreamKeyGenerator). It is independent, relies on unofficial authentication/signing paths, and is not integrated, endorsed, or qualified by PocketRoar. No setup guidance or account-session transfer is supported. No TikTok broadcasting claim is made.

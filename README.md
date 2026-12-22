@@ -9,7 +9,7 @@
 **Leave the streaming backpack at home.** A camera-first Android IRL livestreaming encoder for USB video cameras (Sony Alpha verified, DJI Osmo Pocket experimental), Kick, and secure custom RTMPS. Plug a compatible mirrorless camera into an Android phone (use a USB-C OTG hub when necessary), and let the phone hardware-encode H.264/AAC and send the stream directly to your platform. No laptop, dedicated hardware encoder, cloud transcoding service, or additional cellular modem in the verified Wi-Fi setup.
 Independent of PocketRoar's existing application; unofficial, not affiliated with Sony, DJI, Kick, or TikTok.
 
-**Status: private engineering build.** Do not change GitHub visibility, distribute a release APK, or market this as Kick-compatible until the [release gates](docs/RELEASE_GATES.md) close. Physical Sony A6700 → Satechi USB-C hub → Moto G Play (2024) → private Wi-Fi receiver and independently viewed Kick 720p playback have been verified in short tests. Sustained quality, automatic account linking, chat and release qualification are not complete.
+**Status: early engineering alpha.** Sony-to-Kick video playback is verified in a short test, not production certification. See [release gates](docs/RELEASE_GATES.md) for known limitations; no release APK is qualified yet. Physical Sony A6700 → Satechi USB-C hub → Moto G Play (2024) → private Wi-Fi receiver and independently viewed Kick 720p playback have been verified in short tests. Sustained quality, automatic account linking, chat and release qualification are not complete.
 
 ## What this build does
 
@@ -42,7 +42,7 @@ A mirrorless-camera stream can offer real optical depth, manual exposure and the
 4. Set the stream title and category in the official creator dashboard. Press Go Live only when ready for real streaming; confirm independently from another viewer.
 5. Tap Stop to end, and check the provider's offline state. A saved key will not start a stream automatically.
 
-See [verified field results](docs/FIELD_TEST.md), [Sony USB compatibility](docs/SONY_USB_COMPATIBILITY.md), and the [release gates](docs/RELEASE_GATES.md). The private creator-control notes contain the real short replay for owner review before any public demo package.
+See [verified field results](docs/FIELD_TEST.md), [Sony USB compatibility](docs/SONY_USB_COMPATIBILITY.md), and the [release gates](docs/RELEASE_GATES.md). Creator controls and the demo qualification checklist are documented separately.
 
 ## Frequently asked questions
 
@@ -80,3 +80,7 @@ See Sony's [A6700 USB Streaming specifications](https://helpguide.sony.net/ilc/2
 ### DJI Osmo Pocket 4P (experimental)
 
 DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrait modes. Connect a single camera with a USB data cable, select Webcam mode, and start a preview. The experimental non-Sony UVC profile requests 1080p30 MJPEG while the encoder remains 720p30. The owner confirmed camera preview worked on the Moto. Independent transport, negotiated input format, framing, audio and long-run reliability remain unverified. A USB 3-capable phone/cable does not guarantee 4K platform output. See [DJI’s Pocket 4P FAQ](https://www.dji.com/uk/osmo-pocket-4p/faq?set_region=GB).
+
+### TikTok LIVE eligibility
+
+TikTok LIVE support is experimental and requires an official external encoder server URL and key from an eligible account. Normal LIVE access alone does not imply external encoder access. No TikTok playback has been verified. See the [research notes and related projects](docs/TIKTOK_LIVE_SPIKE.md).
