@@ -37,3 +37,23 @@ Use the existing reproducibly built multi-ABI AAR from the same SDK revision, SH
 ### Moto hardware triage (2026-12-22)
 
 The installed diagnostic reported no Sony USB device in the Android host inventory. Using the same data cable, macOS enumerated the camera as ILCE-6700 with Sony vendor ID and USB video and audio interfaces (video interface class 14). The Moto declares both Android USB host and accessory capabilities. Its Android 14 USB HAL reports dual-role mode and supports source/host versus sink/device; it reported sink/device when connected to the Mac as expected. Android's host manager had zero enumerated peripheral connections during the inspected session. The retained USB event log showed device-role connections to the Mac, not a successful source/host connection to the camera. This localizes the observed problem before UVC frame decoding, without proving an electrical cause or permanent Moto incompatibility. Test an ordinary known-good OTG peripheral and then the Sony via a known-good OTG adapter; a second Android host is useful as a control. Do not force kernel roles, modify the boot image or enable remote debug access to work around physical negotiation.
+
+### Successful physical hub test (2026-12-22)
+
+Moto's USB logs confirmed the Lexar RW310X reader enumerated in source/host mode. Direct Sony-to-Moto C-to-C negotiation failed. Jon then connected the Sony using a Satechi USB-C hub attached to the Moto and reported a live camera preview; his photo showed the active Wired preview and physical hub connection. No root settings or firmware changes were needed.
+
+The subsequent private Mac receiver captured 20.019 seconds of the Sony camera and phone mic stream using the installed patched backend:
+
+| Metric | Observed |
+| --- | --- |
+| Video | H.264 High, 1280×720, 30 fps |
+| Video packets/decoded frames | 548, all 548 decoded hashes distinct |
+| Video duration after start | 18.267 s; 29.999 frames/s |
+| Largest video PTS gap | 41 ms |
+| Audio | AAC LC, 48 kHz, stereo; 938 decoded frames |
+| Keyframe spacing | approximately 2 s |
+| Average video payload | 495,645 bit/s on this short scene; not a stress-test bitrate result |
+| Startup | audio begins 1.752 seconds before first received video keyframe |
+| Decode | complete video/audio decode, zero FFmpeg errors |
+
+Raw local recording is not in Git; only aggregate metrics are retained here. This validates actual Sony-to-Moto-to-private-LAN media, not remote platform playback. Initial keyframe delay is a separate startup optimization, not a measured steady-state A/V sync error. Request an IDR at RTMP publish acknowledgement and verify with a second test. Maintain the 2-second GOP as fallback. Longer motion, lighting, microphone/camera sync, network loss, hub stability, and thermal tests remain open. No Kick stream has been started.
