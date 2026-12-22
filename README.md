@@ -6,7 +6,7 @@
 
 **Physical proof:** Sony A6700 • Moto G Play (2024) • 720p30 • USB hub • Kick viewer playback.
 
-A wired Android encoder for IRL video. **Camera on a cable. Phone on the uplink.**
+**Leave the streaming backpack at home.** A camera-first Android IRL livestreaming encoder for Sony Alpha USB Streaming (UVC), Kick, and secure custom RTMPS. Plug a compatible mirrorless camera into an Android phone (use a USB-C OTG hub when necessary), and let the phone hardware-encode H.264/AAC and send the stream directly to your platform. No laptop, dedicated hardware encoder, cloud transcoding service, or additional cellular modem in the verified Wi-Fi setup.
 Independent of PocketRoar's existing application; unofficial, not affiliated with Sony, Kick, or TikTok.
 
 **Status: private engineering build.** Do not change GitHub visibility, distribute a release APK, or market this as Kick-compatible until the [release gates](docs/RELEASE_GATES.md) close. Physical Sony A6700 → Satechi USB-C hub → Moto G Play (2024) → private Wi-Fi receiver and independently viewed Kick 720p playback have been verified in short tests. Sustained quality, automatic account linking, chat and release qualification are not complete.
@@ -17,7 +17,41 @@ Independent of PocketRoar's existing application; unofficial, not affiliated wit
 - Starts with H.264 1280×720, 30 fps, two-second keyframe target, three bitrate presets, and phone-mic AAC. The Moto has USB 2.0, so the A6700's native USB Streaming input is targeted at 720p. A short 30 fps physical test passed; sustained reliability and mobile uplink are still test gates.
 - Uses an actual USB-frame gate before enabling broadcast; no silent phone-camera or dummy-frame fallback. Stops on cable loss, connection failure, extended packet stall, or leaving the foreground. No unattended restart.
 - Has opt-in static watermark/custom graphic. Default is no overlay. No video-encoded chat, camera-side profile changes, screen capture, or analytics.
-- Takes an RTMPS server and stream key from the selected platform's dashboard. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md) with an experimental private debug-only external-encoder target; account eligibility and actual playback remain unverified. See the [creator control plane](docs/CREATOR_CONTROL_PLANE.md) for the metadata and account-linking implementation gates.
+- Takes an RTMPS server and stream key from the selected platform's dashboard. The URL and key can be remembered separately per platform using Android Keystore encryption; use Save for setup and Forget to remove one platform. The private lab never remembers credentials. **This is not platform login.** Official Kick account linking and a rolling in-app chat feed are not yet implemented. TikTok is a [documented research spike](docs/TIKTOK_LIVE_SPIKE.md) with an experimental private debug-only external-encoder target; account eligibility and actual playback remain unverified. See the [creator control plane](docs/CREATOR_CONTROL_PLANE.md) for the metadata and account-linking implementation gates.
+
+## Why Wired?
+
+A mirrorless-camera stream can offer real optical depth, manual exposure and the lens you already own. An Android handset can replace the separate encoder for a lightweight rig, with one native media pipeline and a local viewfinder. IRL streamers, creators, event videographers, mobile broadcasting developers and camera enthusiasts can inspect the physical evidence rather than rely on a feature checklist.
+
+| Capability | Current evidence |
+| --- | --- |
+| Sony A6700 direct UVC via USB-C/OTG → Android | Physical Moto G Play 2024, Satechi hub; direct C-to-C negotiation failed on this handset |
+| 720p30 H.264 / AAC hardware encoding | Two physical private Wi-Fi recordings, full decode passed |
+| Kick RTMPS livestream | Real short owner-started stream; independent logged-out 1280×720 viewer playback |
+| Local destination memory | Android Keystore AES-GCM, isolated by platform, no backup or cloud sync |
+| TikTok LIVE external encoder | Experimental debug route; requires account eligibility and a secure official ingest; playback unverified |
+| Kick metadata / account linking / rolling chat | Official integration design; manual creator dashboard handoff until account-linking tests pass |
+| IRL cellular bonding, prolonged thermal endurance, automatic reconnect | Not validated; do not claim parity to a bonded backpack |
+
+## Quick start (private development build)
+
+1. Set the A6700 to USB Streaming, 720p30, and USB Power Supply Off. Use the proven hub if the phone does not enumerate the camera directly.
+2. Connect the phone to Wi-Fi; open the app and select Kick or another supported destination. Enter the official RTMPS server and separate stream key. Save if you want to retain the destination.
+3. Connect source. Wait for the actual USB preview, not merely a connected cable.
+4. Set the stream title and category in the official creator dashboard. Press Go Live only when ready for real streaming; confirm independently from another viewer.
+5. Tap Stop to end, and check the provider's offline state. A saved key will not start a stream automatically.
+
+See [verified field results](docs/FIELD_TEST.md), [Sony USB compatibility](docs/SONY_USB_COMPATIBILITY.md), and the [release gates](docs/RELEASE_GATES.md). The private creator-control notes contain the real short replay for owner review before any public demo package.
+
+## Frequently asked questions
+
+**Do I need root?** No. The tested Moto happened to be rooted; normal Android USB host permission and standard Sony UVC were sufficient.
+
+**Can I livestream in 4K?** Not on the validated USB 2.0 Moto/A6700 path. Sony caps its USB 2.0 streaming mode at 720p, and this build does not upscale.
+
+**Is this a replacement for LiveU-style cellular bonding?** It is an alternative compact camera-to-phone encoder for the verified Wi-Fi path, not a certified multi-modem or bonded cellular system. Those links and sustained thermal behavior need independent testing.
+
+**Does it work with TikTok LIVE?** Only eligible accounts can obtain official external encoder credentials; the debug target is not a certified TikTok integration. See the research spike and release gates.
 
 ## Build
 
@@ -30,3 +64,14 @@ JDK 17, Android SDK platform 36, configured SDK path, and the checked-in Gradle 
 Use a development Moto without unrelated active sessions for hardware tests. Review prompts and permissions on the handset. See [field testing](docs/FIELD_TEST.md), [architecture](docs/ARCHITECTURE.md), [release gates](docs/RELEASE_GATES.md), and [security](SECURITY.md).
 
 The original application code is intended under MIT; upstream libraries keep their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md). This does not grant permission or imply readiness to distribute a dependency-combined APK.
+
+---
+
+### Field notes for a lightweight IRL rig
+
+- **USB host / hub:** The Moto G Play (2024) did not enumerate the A6700 over a direct USB-C-to-C cable, but worked through a Satechi USB-C hub. This is specific to our tested phone/cable combination, not a universal hub requirement. Other compatible Android phones may connect directly; check actual preview before buying an adapter.
+- **Resolution:** Sony's A6700 USB 2.0 streaming mode is limited to 720p. USB 3.2 SuperSpeed (5 Gb/s) on both ends can enable higher native camera output, but Wired currently qualifies only 720p30. It will not upscale that input or claim 1080p/4K streaming support.
+- **Power and sound:** Start with a charged camera battery and Sony USB Power Supply Off. A hub draws power, so check battery and temperature; powered hubs need separate testing. The current encoder uses the **phone microphone**, not the camera's USB audio. Test microphone placement and A/V sync before a long stream.
+- **Uplink:** Wi-Fi-to-Kick playback is verified on this handset. Cellular service, network bonding, weak-signal recovery, long outdoor sessions and background operation are still separate qualification gates. Keep the app foregrounded, monitor dropped frames, and do a short private/controlled check before going live in the field.
+
+See Sony's [A6700 USB Streaming specifications](https://helpguide.sony.net/ilc/2320/v1/en/contents/211h_usb_streaming.html) and our [hardware compatibility notes](docs/SONY_USB_COMPATIBILITY.md).
