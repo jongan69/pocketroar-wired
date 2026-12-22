@@ -320,6 +320,12 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (g != generation || state != State.CONNECTING) return;
                     state = State.PUBLISHING;
+                    // The encoder may have started before RTMP publish acceptance. Ask for
+                    // a fresh IDR now instead of waiting for the next two-second GOP.
+                    try { engine.requestKeyframe(); } catch (RuntimeException ignored) {
+                        // Some hardware encoders ignore explicit requests; the fixed GOP
+                        // and existing bounded video watchdog remain the fallback.
+                    }
                     lastVideoPackets = 0;
                     lastVideoAt = android.os.SystemClock.elapsedRealtime();
                     put("Ingest connected. Waiting for video packets.");
