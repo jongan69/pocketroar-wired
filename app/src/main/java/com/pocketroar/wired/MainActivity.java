@@ -170,7 +170,7 @@ public final class MainActivity extends Activity {
         monitor.addView(row);
         checkUsb = button("Check USB connection");
         options.addView(checkUsb);
-        checkUsb.setOnClickListener(v -> put(SonyUsbSource.inspect(this)));
+        checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
 
         connect.setOnClickListener(v -> {
             if (missingPermission()) {
@@ -210,7 +210,7 @@ public final class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         setContentView(root);
-        put("Connect the Sony in USB Streaming mode, then tap Connect source.");
+        put("Connect one camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source.");
         controls();
     }
 
@@ -329,9 +329,9 @@ public final class MainActivity extends Activity {
         final boolean testRun = mode() == StreamPolicy.Mode.LAB;
         try {
             VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
-                : new SonyUsbSource(getApplicationContext(), ui, new SonyUsbSource.Observer() {
+                : new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
                     @Override public void waiting(String message) { if (generation == g) put(message); }
-                    @Override public void ready(int w,int h,int f) { MainActivity.this.ready(g, "Sony USB verified: " + w + "×" + h + " at " + f + " fps."); }
+                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
                     @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
                 });
             MicrophoneSource audio = new MicrophoneSource();
@@ -349,7 +349,7 @@ public final class MainActivity extends Activity {
                 reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
             }
             state = State.PREVIEW;
-            put(synthetic ? "Starting private lab pattern…" : "Waiting for a real Sony USB frame…");
+            put(synthetic ? "Starting private lab pattern…" : "Waiting for a real USB camera frame…");
             s.startPreview(preview,false);
             if (overlayMode != 0) {
                 Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
@@ -366,7 +366,7 @@ public final class MainActivity extends Activity {
             controls();
             ui.postDelayed(() -> {
                 if (generation == g && state == State.PREVIEW)
-                    reset(source instanceof SonyUsbSource sony ? sony.timeoutMessage() : "No usable test frame arrived.");
+                    reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage() : "No usable test frame arrived.");
             }, 20_000);
         } catch (RuntimeException ignored) {
             reset("Could not start the preview or the encoder.");
