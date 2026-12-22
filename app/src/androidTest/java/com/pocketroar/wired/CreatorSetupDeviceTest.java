@@ -15,6 +15,8 @@ import static org.junit.Assert.*;
 public final class CreatorSetupDeviceTest {
     @Test public void experimentalDestinationDoesNotReuseAnotherPlatformsCredentials() {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        var prefs = inst.getTargetContext().getSharedPreferences("wired-ui", android.content.Context.MODE_PRIVATE);
+        String originalPlatform = prefs.getString("platform", null);
         MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
@@ -51,7 +53,13 @@ public final class CreatorSetupDeviceTest {
                 assertTrue(views.stream().filter(v -> v instanceof Button).map(v -> (Button)v)
                     .anyMatch(b -> b.getText().toString().equals("Go live") && !b.isEnabled()));
             });
-        } finally { inst.runOnMainSync(a::finish); }
+        } finally {
+            inst.runOnMainSync(a::finish);
+            inst.waitForIdleSync();
+            var edit = prefs.edit();
+            if (originalPlatform == null) edit.remove("platform"); else edit.putString("platform", originalPlatform);
+            edit.commit();
+        }
     }
     private static Button draftButton(MainActivity activity, List<View> views) {
         return views.stream().filter(Button.class::isInstance).map(Button.class::cast)
