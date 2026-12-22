@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: node --version && node --test creator-control/kick-chat.test.mjs
+      - run: node --version && node --test creator-control/*.test.mjs
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
