@@ -49,8 +49,12 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality;
-    private CheckBox pattern;
-    private boolean pendingStart, everSent, activeSynthetic;
+    private CheckBox pattern, holdOnCameraLoss;
+    private boolean pendingStart, everSent, activeSynthetic, recoveryArmed, restoreMic;
+    private int cameraEpoch;
+    private CameraRecovery.Identity cameraIdentity;
+    private ImageFilterRender recoverySlate;
+    private long recoveryDeadline, nextRecoveryAttempt;
     private long reportedBitrate;
     private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
@@ -164,6 +168,10 @@ public final class MainActivity extends Activity {
         pattern.setText("Synthetic video (private lab only)");
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
+        holdOnCameraLoss = new CheckBox(this);
+        holdOnCameraLoss.setText("Keep stream open during camera loss (experimental)");
+        holdOnCameraLoss.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(holdOnCameraLoss);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = button("Connect source"); row.addView(connect,new LinearLayout.LayoutParams(0,-2,1.3f));
@@ -325,6 +333,7 @@ public final class MainActivity extends Activity {
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
+        holdOnCameraLoss.setEnabled(idle);
         server.setEnabled(editable);
         key.setEnabled(editable);
     }
@@ -341,13 +350,11 @@ public final class MainActivity extends Activity {
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
+        recoveryArmed = labAvailable && !synthetic && holdOnCameraLoss.isChecked();
+        cameraIdentity = null;
         try {
             VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
-                : new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
-                    @Override public void waiting(String message) { if (generation == g) put(message); }
-                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
-                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
-                });
+                : newCamera(g,null);
             MicrophoneSource audio = new MicrophoneSource();
             // Do not transmit microphone audio in a synthetic lab benchmark.
             if (synthetic) audio.mute();
@@ -385,6 +392,89 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException ignored) {
             reset("Could not start the preview or the encoder.");
         }
+    }
+
+    private UsbCameraSource newCamera(int g,CameraRecovery.Identity expected) {
+        final int epoch = ++cameraEpoch;
+        return new UsbCameraSource(getApplicationContext(),ui,new UsbCameraSource.Observer() {
+            @Override public void waiting(String message) {
+                ui.post(() -> {
+                    if (generation == g && cameraEpoch == epoch && recoverySlate == null) put(message);
+                });
+            }
+            @Override public void ready(String message) {
+                if (generation != g || cameraEpoch != epoch || engine == null) return;
+                if (engine.getVideoSource() instanceof UsbCameraSource camera)
+                    cameraIdentity = camera.identity();
+                if (recoverySlate != null && state == State.PUBLISHING) {
+                    if (CameraRecovery.expired(android.os.SystemClock.elapsedRealtime(),recoveryDeadline)) {
+                        reset("Camera recovery timed out. Broadcast stopped."); return;
+                    }
+                    try {
+                        engine.getGlInterface().removeFilter(recoverySlate);
+                        engine.getGlInterface().setForceRender(false);
+                        recoverySlate = null;
+                        if (restoreMic && engine.getAudioSource() instanceof MicrophoneSource mic) mic.unMute();
+                        restoreMic = false;
+                        engine.requestKeyframe();
+                        put("Camera feed restored. Continuing the existing broadcast.");
+                    } catch (RuntimeException e) { reset("Camera recovery failed. Broadcast stopped."); }
+                } else MainActivity.this.ready(g,message);
+            }
+            @Override public void lost(String message) {
+                if (generation != g || cameraEpoch != epoch || engine == null) return;
+                if (recoverySlate != null) return; // bounded recovery loop owns retries
+                if (!CameraRecovery.canHold(recoveryArmed,state == State.PUBLISHING,activeSynthetic,cameraIdentity)) {
+                    reset(message + " Connect again to restart."); return;
+                }
+                beginRecovery(g);
+            }
+        },expected);
+    }
+
+    private void beginRecovery(int g) {
+        try {
+            if (engine.getAudioSource() instanceof MicrophoneSource mic) {
+                restoreMic = !mic.isMuted();
+                mic.mute();
+            }
+            Bitmap slate = Bitmap.createBitmap(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(slate);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            canvas.drawColor(Color.rgb(18,24,29));
+            p.setColor(MINT); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); p.setTextSize(35);
+            canvas.drawText("POCKETROAR / WIRED", 72, 110, p);
+            p.setColor(Color.WHITE); p.setTextSize(65);
+            canvas.drawText("Camera reconnecting", 72, 325, p);
+            p.setColor(MUTED); p.setTextSize(31);
+            canvas.drawText("Stay tuned · microphone muted", 72, 390, p);
+            recoverySlate = new ImageFilterRender();
+            recoverySlate.setImage(slate);
+            recoverySlate.setScale(100f,100f);
+            recoverySlate.setPosition(0f,0f);
+            recoverySlate.setAlpha(1f);
+            engine.getGlInterface().addFilter(recoverySlate);
+            engine.getGlInterface().setForceRender(true,StreamPolicy.FPS);
+            long now = android.os.SystemClock.elapsedRealtime();
+            recoveryDeadline = now + CameraRecovery.HOLD_MS;
+            nextRecoveryAttempt = now + CameraRecovery.INITIAL_DELAY_MS;
+            put("Camera lost. Sending reconnecting slate; mic muted.");
+            try { engine.requestKeyframe(); } catch (RuntimeException ignored) {}
+            ui.postDelayed(() -> checkRecovery(g),1000);
+        } catch (RuntimeException e) { reset("Could not hold the stream safely. Broadcast stopped."); }
+    }
+    private void checkRecovery(int g) {
+        if (generation != g || engine == null || state != State.PUBLISHING || recoverySlate == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (CameraRecovery.expired(now,recoveryDeadline)) {
+            reset("Camera recovery timed out. Broadcast stopped."); return;
+        }
+        if (now >= nextRecoveryAttempt && UsbCameraSource.soleMatchingCamera(this,cameraIdentity)) {
+            nextRecoveryAttempt = now + CameraRecovery.RETRY_MS;
+            try { engine.changeVideoSource(newCamera(g,cameraIdentity)); }
+            catch (RuntimeException e) { reset("Could not restore camera safely. Broadcast stopped."); return; }
+        }
+        ui.postDelayed(() -> checkRecovery(g),1000);
     }
 
     private void ready(int g,String message) {
@@ -472,7 +562,7 @@ public final class MainActivity extends Activity {
         long now = android.os.SystemClock.elapsedRealtime();
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
-        if (sent > 0 && !everSent) {
+        if (sent > 0 && !everSent && recoverySlate == null) {
             everSent = true;
             put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
@@ -486,6 +576,11 @@ public final class MainActivity extends Activity {
         engine = null;
         state = State.STOPPED;
         activeSynthetic = false;
+        recoveryArmed = false;
+        recoverySlate = null;
+        cameraIdentity = null;
+        restoreMic = false;
+        ++cameraEpoch;
         if (old != null) {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
             try { old.release(); } catch (RuntimeException ignored) {}
