@@ -69,9 +69,9 @@ public final class MainActivity extends Activity {
     private int requestedFps;
     private int configuredBitrate, requestedBitrate;
     private long queueBytes;
-    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
+    private final CapturePermissionGate capturePermissions = new CapturePermissionGate();
+    private boolean pendingLabStart, everSent, activeSynthetic;
     private long reportedBitrate;
-    private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
     private long lastVideoPackets, lastVideoAt;
 
@@ -279,13 +279,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Close", null)
             .show());
 
-        connect.setOnClickListener(v -> {
-            pendingLabStart = false;
-            if (missingPermission()) {
-                pendingStart = true;
-                requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO}, PERMS);
-            } else prepare();
-        });
+        connect.setOnClickListener(v -> beginCapture(false));
         go.setOnClickListener(v -> requestStart());
         stop.setOnClickListener(v -> reset("Stopped. No automatic restart."));
 
@@ -294,6 +288,7 @@ public final class MainActivity extends Activity {
             @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
             @Override public void surfaceDestroyed(SurfaceHolder h) {
                 if (engine != null) reset("Preview surface closed. Stream stopped.");
+                else if (capturePermissions.pending()) reset("Preview closed. Tap Connect source to try again.");
             }
         });
         destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
@@ -379,13 +374,43 @@ public final class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
     }
+    private void beginCapture(boolean quickStart) {
+        if (!capturePermissions.foreground() || capturePermissions.pending() || engine != null) return;
+        pendingLabStart = quickStart;
+        if (!missingPermission()) {
+            prepare();
+            return;
+        }
+        int request = capturePermissions.begin();
+        if (request == CapturePermissionGate.NONE) {
+            pendingLabStart = false;
+            put("Could not open permissions. Restart Studio and try again.");
+            return;
+        }
+        controls();
+        try {
+            requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, request);
+        } catch (RuntimeException ignored) {
+            capturePermissions.cancel();
+            pendingLabStart = false;
+            put("Could not open permissions. Try again.");
+            controls();
+        }
+    }
+
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
-        if (code == PERMS && pendingStart) {
-            pendingStart = false;
-            if (!missingPermission()) prepare();
-            else { pendingLabStart = false; put("Camera and microphone permission are required."); }
+        boolean complete = permissions.length == 2 && results.length == 2
+            && results[0] == PackageManager.PERMISSION_GRANTED && results[1] == PackageManager.PERMISSION_GRANTED;
+        switch (capturePermissions.result(code, complete, complete && !missingPermission())) {
+            case PROCEED -> prepare();
+            case DENIED -> {
+                pendingLabStart = false;
+                put("Camera and microphone permission are required. Tap Connect source to try again.");
+            }
+            case IGNORE -> { return; }
         }
+        controls();
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -463,7 +488,7 @@ public final class MainActivity extends Activity {
     private void controls() {
         renderMonitorBadge();
         boolean idle = engine == null;
-        connect.setEnabled(idle);
+        connect.setEnabled(idle && !capturePermissions.pending());
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
         kickDraft.setEnabled(idle);
@@ -471,7 +496,7 @@ public final class MainActivity extends Activity {
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
         go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
+        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && !capturePermissions.pending() && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         adaptive.setEnabled(idle);
@@ -489,15 +514,21 @@ public final class MainActivity extends Activity {
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
         if (state == State.READY) { requestStart(); return; }
         if (!preview.getHolder().getSurface().isValid()) { put("Wait for the preview to appear, then retry private test."); return; }
-        pendingLabStart = true;
-        if (missingPermission()) {
-            pendingStart = true;
-            requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO},PERMS);
-        } else prepare();
+        beginCapture(true);
     }
 
     private void prepare() {
-        if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (engine != null || !capturePermissions.foreground()) { pendingLabStart = false; return; }
+        if (!preview.getHolder().getSurface().isValid()) {
+            pendingLabStart = false;
+            put("Wait for the preview to appear, then tap Connect source.");
+            return;
+        }
+        if (missingPermission()) {
+            pendingLabStart = false;
+            put("Camera and microphone permission are required. Tap Connect source to try again.");
+            return;
+        }
         final boolean synthetic = labAvailable && pattern.isChecked();
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
             pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
@@ -590,7 +621,11 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void launch(int g,String path) {
-        if (g != generation || engine == null || state != State.READY) return;
+        if (g != generation || engine == null || state != State.READY || !capturePermissions.foreground()) return;
+        if (missingPermission()) {
+            reset("Camera or microphone permission changed. Connect again to restart.");
+            return;
+        }
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
@@ -711,7 +746,7 @@ public final class MainActivity extends Activity {
         state = State.STOPPED;
         activeSynthetic = false;
         pendingLabStart = false;
-        pendingStart = false;
+        capturePermissions.cancel();
         if (old != null) {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
             try { old.release(); } catch (RuntimeException ignored) {}
@@ -769,14 +804,18 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        capturePermissions.entered();
         ui.removeCallbacks(pollDeviceStatus);
         pollDeviceStatus.run();
     }
 
     @Override protected void onStop() {
         ui.removeCallbacks(pollDeviceStatus);
+        boolean wasWaitingForPermission = capturePermissions.pending();
+        capturePermissions.left();
         pendingLabStart = false;
         if (engine != null) reset("App left the foreground. Stream stopped.");
+        else if (wasWaitingForPermission) reset("Permission request canceled. Tap Connect source to try again.");
         super.onStop();
     }
 }
