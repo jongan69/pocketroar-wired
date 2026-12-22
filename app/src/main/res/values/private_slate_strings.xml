@@ -1,0 +1,11 @@
+<resources>
+    <string name="private_slate_choose">Choose full-screen recovery image</string>
+    <string name="private_slate_clear">Use built-in recovery slate</string>
+    <string name="private_slate_saved">Recovery image saved locally. Used only in the private lab.</string>
+    <string name="private_slate_default">Built-in recovery slate selected.</string>
+    <string name="private_slate_rejected">Could not save that image. Use a static JPEG or PNG up to 6 MB and 2 megapixels.</string>
+    <string name="private_slate_no_picker">The system image picker is unavailable.</string>
+    <string name="private_slate_resume_mic">Resume microphone (private lab)</string>
+    <string name="private_slate_mic_resumed">Microphone resumed by request.</string>
+    <string name="private_slate_camera_restored_muted">Camera feed restored. Microphone stays muted until you resume it.</string>
+</resources>

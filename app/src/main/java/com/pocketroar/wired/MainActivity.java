@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     private EditText server, key;
     private Spinner destination, quality, recoveryTimeout;
     private CheckBox pattern, holdOnCameraLoss;
-    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic, recoveryArmed, restoreMic, manualSwitch, sawDetach;
+    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic, recoveryArmed, manualSwitch, sawDetach;
     private int cameraEpoch;
     private CameraRecovery.Identity cameraIdentity;
     private RecoverySlateSource recoverySlate;
@@ -67,6 +67,15 @@ public final class MainActivity extends Activity {
     private long reportedBitrate;
     private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
+    private static final int PICK_RECOVERY_GRAPHIC = 74;
+    private static final java.util.concurrent.ExecutorService SLATE_IO =
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    private Button pickRecoveryGraphic, clearRecoveryGraphic, resumeRecoveryMic;
+    private LocalRecoverySlate localSlate;
+    private Bitmap recoveryGraphic;
+    private boolean recoveryMicHeld;
+    private boolean slateBusy;
+    private int slateRequest;
     private long lastVideoPackets, lastVideoAt;
 
     @Override public void onCreate(Bundle saved) {
@@ -182,10 +191,7 @@ public final class MainActivity extends Activity {
         options.addView(overlay);
         pickOverlay = button("Choose graphic");
         options.addView(pickOverlay);
-        pickOverlay.setOnClickListener(v -> {
-            Intent file = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
-            startActivityForResult(file, PICK_GRAPHIC);
-        });
+        pickOverlay.setOnClickListener(v -> openGraphicPicker(PICK_GRAPHIC));
         pattern = new CheckBox(this);
         pattern.setText("Synthetic video (private lab only)");
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
@@ -194,6 +200,17 @@ public final class MainActivity extends Activity {
         holdOnCameraLoss.setText("Keep stream open during camera loss or swap (private lab only)");
         holdOnCameraLoss.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(holdOnCameraLoss);
+        pickRecoveryGraphic = button(getString(R.string.private_slate_choose));
+        clearRecoveryGraphic = button(getString(R.string.private_slate_clear));
+        options.addView(pickRecoveryGraphic);
+        options.addView(clearRecoveryGraphic);
+        pickRecoveryGraphic.setOnClickListener(v -> {
+            if (canEditRecoveryGraphic()) openGraphicPicker(PICK_RECOVERY_GRAPHIC);
+        });
+        clearRecoveryGraphic.setOnClickListener(v -> {
+            if (canEditRecoveryGraphic()) updateStoredSlate(null);
+        });
+        if (labAvailable) localSlate = new LocalRecoverySlate(this);
         recoveryTimeout = spinner(new String[]{"Reconnect timeout · 1 min","Reconnect timeout · 5 min","Reconnect timeout · 20 min"});
         recoveryTimeout.setSelection(CameraRecovery.DEFAULT_TIMEOUT_PRESET);
         recoveryTimeout.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
@@ -202,6 +219,17 @@ public final class MainActivity extends Activity {
         switchCamera.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(switchCamera);
         switchCamera.setOnClickListener(v -> requestCameraSwitch());
+        resumeRecoveryMic = button(getString(R.string.private_slate_resume_mic));
+        options.addView(resumeRecoveryMic);
+        resumeRecoveryMic.setOnClickListener(v -> {
+            if (!canResumeRecoveryMic()) return;
+            if (engine.getAudioSource() instanceof MicrophoneSource mic) {
+                mic.unMute();
+                recoveryMicHeld = false;
+                put(getString(R.string.private_slate_mic_resumed));
+                controls();
+            }
+        });
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = button("Connect source"); row.addView(connect,new LinearLayout.LayoutParams(0,-2,1.3f));
@@ -260,6 +288,21 @@ public final class MainActivity extends Activity {
         setContentView(root);
         put("Connect one camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source.");
         controls();
+        if (localSlate != null) {
+            slateBusy = true;
+            controls();
+            int request = slateRequest;
+            LocalRecoverySlate store = localSlate;
+            SLATE_IO.execute(() -> {
+                Bitmap savedSlate = store.load();
+                ui.post(() -> {
+                    if (request != slateRequest || isDestroyed() || isFinishing() || engine != null) return;
+                    slateBusy = false;
+                    recoveryGraphic = savedSlate;
+                    controls();
+                });
+            });
+        }
     }
 
     private int dp(float size) { return Math.round(size * getResources().getDisplayMetrics().density); }
@@ -302,8 +345,58 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void openGraphicPicker(int request) {
+        Intent file = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        if (request == PICK_RECOVERY_GRAPHIC) {
+            file.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png"});
+        }
+        try { startActivityForResult(file, request); }
+        catch (android.content.ActivityNotFoundException ignored) { put(getString(R.string.private_slate_no_picker)); }
+    }
+
+    private boolean canEditRecoveryGraphic() {
+        return labAvailable && mode() == StreamPolicy.Mode.LAB && engine == null && !slateBusy;
+    }
+
+    private boolean canResumeRecoveryMic() {
+        return recoveryMicHeld && labAvailable && recoveryArmed && mode() == StreamPolicy.Mode.LAB
+            && !activeSynthetic && engine != null && state == State.PUBLISHING && recoverySlate == null;
+    }
+
+    private void updateStoredSlate(Uri selected) {
+        int request = ++slateRequest;
+        LocalRecoverySlate store = localSlate;
+        slateBusy = true;
+        controls();
+        SLATE_IO.execute(() -> {
+            Bitmap result = null;
+            boolean successful = false;
+            try {
+                if (selected == null) store.clear();
+                else result = store.importGraphic(selected);
+                successful = true;
+            } catch (java.io.IOException | RuntimeException ignored) { }
+            final Bitmap image = result;
+            final boolean saved = successful;
+            ui.post(() -> {
+                if (request != slateRequest || isDestroyed() || isFinishing()) return;
+                slateBusy = false;
+                if (saved) recoveryGraphic = image;
+                if (mode() == StreamPolicy.Mode.LAB) put(getString(saved
+                    ? (image == null ? R.string.private_slate_default : R.string.private_slate_saved)
+                    : R.string.private_slate_rejected));
+                controls();
+            });
+        });
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
+        if (code == PICK_RECOVERY_GRAPHIC) {
+            if (result == RESULT_OK && data != null && data.getData() != null && canEditRecoveryGraphic())
+                updateStoredSlate(data.getData());
+            return;
+        }
         if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || engine != null) return;
         Uri uri = data.getData();
         try {
@@ -356,14 +449,14 @@ public final class MainActivity extends Activity {
     }
     private void controls() {
         boolean idle = engine == null;
-        connect.setEnabled(idle);
+        connect.setEnabled(idle && !slateBusy);
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
         go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
+        quickLab.setEnabled(labAvailable && !slateBusy && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         overlay.setEnabled(idle);
@@ -372,13 +465,19 @@ public final class MainActivity extends Activity {
         pattern.setEnabled(idle);
         holdOnCameraLoss.setEnabled(idle);
         recoveryTimeout.setEnabled(idle);
+        boolean showSlate = labAvailable && mode() == StreamPolicy.Mode.LAB;
+        pickRecoveryGraphic.setVisibility(showSlate ? View.VISIBLE : View.GONE);
+        clearRecoveryGraphic.setVisibility(showSlate ? View.VISIBLE : View.GONE);
+        pickRecoveryGraphic.setEnabled(canEditRecoveryGraphic());
+        clearRecoveryGraphic.setEnabled(canEditRecoveryGraphic() && recoveryGraphic != null);
+        resumeRecoveryMic.setVisibility(canResumeRecoveryMic() ? View.VISIBLE : View.GONE);
         switchCamera.setEnabled(CameraRecovery.canHold(recoveryArmed,state == State.PUBLISHING,activeSynthetic,cameraIdentity) && !manualSwitch);
         server.setEnabled(editable);
         key.setEnabled(editable);
     }
 
     private void quickStartLab() {
-        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
+        if (slateBusy || !labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
         try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
         if (state == State.READY) { requestStart(); return; }
@@ -391,7 +490,7 @@ public final class MainActivity extends Activity {
     }
 
     private void prepare() {
-        if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (slateBusy || engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
         final boolean synthetic = labAvailable && pattern.isChecked();
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
             pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
@@ -488,10 +587,10 @@ public final class MainActivity extends Activity {
         try {
             recoverySlate = null;
             manualSwitch = sawDetach = false;
-            if (restoreMic && engine.getAudioSource() instanceof MicrophoneSource mic) mic.unMute();
-            restoreMic = false;
+
             engine.requestKeyframe();
-            put("Camera feed restored. Continuing the existing broadcast.");
+            put(recoveryMicHeld ? getString(R.string.private_slate_camera_restored_muted)
+                : "Camera feed restored. Continuing the existing broadcast.");
             controls();
         } catch (RuntimeException e) { reset("Camera recovery failed. Broadcast stopped."); }
     }
@@ -514,7 +613,7 @@ public final class MainActivity extends Activity {
     private void beginRecovery(int g) {
         try {
             if (engine.getAudioSource() instanceof MicrophoneSource mic) {
-                restoreMic = !mic.isMuted();
+                recoveryMicHeld = recoveryMicHeld || !mic.isMuted();
                 mic.mute();
             }
             // A forced GL redraw of a stopped producer did not maintain
@@ -523,7 +622,7 @@ public final class MainActivity extends Activity {
                 if (generation == g && engine != null && recoverySlate != null) {
                     try { engine.requestKeyframe(); } catch (RuntimeException ignored) {}
                 }
-            }));
+            }), recoveryArmed && mode() == StreamPolicy.Mode.LAB ? recoveryGraphic : null);
             engine.changeVideoSource(recoverySlate);
             long now = android.os.SystemClock.elapsedRealtime();
             recoveryDeadline = now + recoveryHoldMs;
@@ -657,7 +756,7 @@ public final class MainActivity extends Activity {
         recoveryArmed = false;
         recoverySlate = null;
         cameraIdentity = null;
-        restoreMic = false;
+        recoveryMicHeld = false;
         manualSwitch = sawDetach = false;
         ++cameraEpoch;
         pendingLabStart = false;
