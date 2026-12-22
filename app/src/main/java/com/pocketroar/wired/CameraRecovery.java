@@ -21,6 +21,9 @@ final class CameraRecovery {
             return this.vendor == vendor && this.product == product;
         }
     }
+    static boolean canArm(boolean debug, StreamPolicy.Mode destination, boolean synthetic, boolean optedIn) {
+        return debug && destination == StreamPolicy.Mode.LAB && !synthetic && optedIn;
+    }
     static boolean canHold(boolean enabled, boolean publishing, boolean synthetic, Identity identity) {
         return enabled && publishing && !synthetic && identity != null;
     }

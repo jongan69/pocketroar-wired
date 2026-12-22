@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CameraRecoveryTest {
+    @Test public void recoveryArmsOnlyForExplicitPrivateRealCameraLab() {
+        assertTrue(CameraRecovery.canArm(true,StreamPolicy.Mode.LAB,false,true));
+        for (StreamPolicy.Mode m : StreamPolicy.Mode.values()) if (m != StreamPolicy.Mode.LAB)
+            assertFalse(CameraRecovery.canArm(true,m,false,true));
+        assertFalse(CameraRecovery.canArm(false,StreamPolicy.Mode.LAB,false,true));
+        assertFalse(CameraRecovery.canArm(true,StreamPolicy.Mode.LAB,true,true));
+        assertFalse(CameraRecovery.canArm(true,StreamPolicy.Mode.LAB,false,false));
+    }
     @Test public void onlyActiveRealCameraBroadcastCanHold() {
         var identity = new CameraRecovery.Identity(0x054c,0x0ea6);
         assertTrue(CameraRecovery.canHold(true,true,false,identity));

@@ -191,7 +191,7 @@ public final class MainActivity extends Activity {
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
         holdOnCameraLoss = new CheckBox(this);
-        holdOnCameraLoss.setText("Keep stream open during camera loss or swap (experimental)");
+        holdOnCameraLoss.setText("Keep stream open during camera loss or swap (private lab only)");
         holdOnCameraLoss.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(holdOnCameraLoss);
         recoveryTimeout = spinner(new String[]{"Reconnect timeout · 1 min","Reconnect timeout · 5 min","Reconnect timeout · 20 min"});
@@ -402,7 +402,7 @@ public final class MainActivity extends Activity {
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
-        recoveryArmed = labAvailable && !synthetic && holdOnCameraLoss.isChecked();
+        recoveryArmed = false;
         cameraIdentity = null;
         recoveryHoldMs = CameraRecovery.holdMillis(recoveryTimeout.getSelectedItemPosition());
         manualSwitch = sawDetach = false;
@@ -574,8 +574,7 @@ public final class MainActivity extends Activity {
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
-                + (recoveryArmed ? " Camera recovery is enabled: the existing broadcast may stay online with a muted slate for up to " + (recoveryHoldMs/60_000L) + " minutes." : ""))
+            .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
@@ -588,6 +587,7 @@ public final class MainActivity extends Activity {
     }
     private void launch(int g,String path) {
         if (g != generation || engine == null || state != State.READY) return;
+        recoveryArmed = CameraRecovery.canArm(labAvailable,mode(),activeSynthetic,holdOnCameraLoss.isChecked());
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
