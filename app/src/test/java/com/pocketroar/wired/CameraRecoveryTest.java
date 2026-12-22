@@ -12,6 +12,22 @@ public class CameraRecoveryTest {
         assertFalse(CameraRecovery.canHold(true,true,true,identity));
         assertFalse(CameraRecovery.canHold(true,true,false,null));
     }
+    @Test public void intentionalSwitchMaySelectDifferentCameraButAutomaticRecoveryCannot() {
+        var sony = new CameraRecovery.Identity(1,2);
+        var dji = new CameraRecovery.Identity(3,4);
+        assertTrue(CameraRecovery.canSelect(sony,sony,false,false));
+        assertFalse(CameraRecovery.canSelect(sony,dji,false,true));
+        assertTrue(CameraRecovery.canSelect(sony,dji,true,false));
+        assertFalse(CameraRecovery.canSelect(sony,sony,true,false));
+        assertTrue(CameraRecovery.canSelect(sony,sony,true,true));
+        assertFalse(CameraRecovery.canSelect(sony,null,true,true));
+    }
+    @Test public void holdTimeoutIsConfigurableAndBounded() {
+        assertEquals(60_000L,CameraRecovery.holdMillis(0));
+        assertEquals(300_000L,CameraRecovery.holdMillis(1));
+        assertEquals(1_200_000L,CameraRecovery.holdMillis(2));
+        assertEquals(1_200_000L,CameraRecovery.holdMillis(CameraRecovery.DEFAULT_TIMEOUT_PRESET));
+    }
     @Test public void matchesModelAndExpiresAtDeadline() {
         var identity = new CameraRecovery.Identity(0x054c,0x0ea6);
         assertTrue(identity.matches(0x054c,0x0ea6));

@@ -2,7 +2,15 @@ package com.pocketroar.wired;
 
 /** Policy for an already-authorized, still-connected broadcast, not an ingest retry. */
 final class CameraRecovery {
-    static final long HOLD_MS = 60_000;
+    static final int DEFAULT_TIMEOUT_PRESET = 2;
+    static long holdMillis(int preset) {
+        return switch (preset) {
+            case 0 -> 60_000L;
+            case 1 -> 5 * 60_000L;
+            case 2 -> 20 * 60_000L;
+            default -> throw new IllegalArgumentException("Unknown recovery timeout");
+        };
+    }
     static final long INITIAL_DELAY_MS = 2_000;
     static final long RETRY_MS = 10_000;
 
@@ -15,6 +23,12 @@ final class CameraRecovery {
     }
     static boolean canHold(boolean enabled, boolean publishing, boolean synthetic, Identity identity) {
         return enabled && publishing && !synthetic && identity != null;
+    }
+    static boolean canSelect(Identity original, Identity candidate, boolean manualSwitch, boolean sawDetach) {
+        if (original == null || candidate == null) return false;
+        // Automatic loss recovery never silently selects another camera model.
+        // A deliberate swap allows a different model or a detached/replugged one.
+        return manualSwitch ? !original.equals(candidate) || sawDetach : original.equals(candidate);
     }
     static boolean expired(long now, long deadline) { return now >= deadline; }
     private CameraRecovery() {}

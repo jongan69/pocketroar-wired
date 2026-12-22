@@ -46,17 +46,16 @@ final class UsbCameraSource extends VideoSource {
     }
     CameraRecovery.Identity identity() { return identity; }
 
-    static boolean soleMatchingCamera(Context context, CameraRecovery.Identity expected) {
+    static CameraRecovery.Identity soleCamera(Context context) {
         UsbManager manager = context.getSystemService(UsbManager.class);
-        if (manager == null || expected == null) return false;
-        int count = 0;
-        boolean matched = false;
+        if (manager == null) return null;
+        CameraRecovery.Identity found = null;
         for (UsbDevice device : manager.getDeviceList().values()) {
             if (!videoCamera(device)) continue;
-            count++;
-            matched = expected.matches(device.getVendorId(),device.getProductId());
+            if (found != null) return null;
+            found = new CameraRecovery.Identity(device.getVendorId(),device.getProductId());
         }
-        return count == 1 && matched;
+        return found;
     }
 
     static String inspect(Context context) {

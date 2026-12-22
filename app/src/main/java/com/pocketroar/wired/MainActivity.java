@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats;
     private SurfaceView preview;
-    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination;
+    private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, switchCamera;
     private DestinationVault vault;
     private TextView platformNote;
     private static final int MINT = Color.rgb(94,242,186);
@@ -48,13 +48,13 @@ public final class MainActivity extends Activity {
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
-    private Spinner destination, quality;
+    private Spinner destination, quality, recoveryTimeout;
     private CheckBox pattern, holdOnCameraLoss;
-    private boolean pendingStart, everSent, activeSynthetic, recoveryArmed, restoreMic;
+    private boolean pendingStart, everSent, activeSynthetic, recoveryArmed, restoreMic, manualSwitch, sawDetach;
     private int cameraEpoch;
     private CameraRecovery.Identity cameraIdentity;
     private ImageFilterRender recoverySlate;
-    private long recoveryDeadline, nextRecoveryAttempt;
+    private long recoveryDeadline, nextRecoveryAttempt, recoveryHoldMs;
     private long reportedBitrate;
     private static final int PERMS = 72;
     private static final int PICK_GRAPHIC = 73;
@@ -169,9 +169,17 @@ public final class MainActivity extends Activity {
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
         holdOnCameraLoss = new CheckBox(this);
-        holdOnCameraLoss.setText("Keep stream open during camera loss (experimental)");
+        holdOnCameraLoss.setText("Keep stream open during camera loss or swap (experimental)");
         holdOnCameraLoss.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(holdOnCameraLoss);
+        recoveryTimeout = spinner(new String[]{"Reconnect timeout · 1 min","Reconnect timeout · 5 min","Reconnect timeout · 20 min"});
+        recoveryTimeout.setSelection(CameraRecovery.DEFAULT_TIMEOUT_PRESET);
+        recoveryTimeout.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(recoveryTimeout);
+        switchCamera = button("Switch camera");
+        switchCamera.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(switchCamera);
+        switchCamera.setOnClickListener(v -> requestCameraSwitch());
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = button("Connect source"); row.addView(connect,new LinearLayout.LayoutParams(0,-2,1.3f));
@@ -334,6 +342,8 @@ public final class MainActivity extends Activity {
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
         holdOnCameraLoss.setEnabled(idle);
+        recoveryTimeout.setEnabled(idle);
+        switchCamera.setEnabled(CameraRecovery.canHold(recoveryArmed,state == State.PUBLISHING,activeSynthetic,cameraIdentity) && !manualSwitch);
         server.setEnabled(editable);
         key.setEnabled(editable);
     }
@@ -352,6 +362,8 @@ public final class MainActivity extends Activity {
         activeSynthetic = synthetic;
         recoveryArmed = labAvailable && !synthetic && holdOnCameraLoss.isChecked();
         cameraIdentity = null;
+        recoveryHoldMs = CameraRecovery.holdMillis(recoveryTimeout.getSelectedItemPosition());
+        manualSwitch = sawDetach = false;
         try {
             VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
                 : newCamera(g,null);
@@ -414,24 +426,46 @@ public final class MainActivity extends Activity {
                         engine.getGlInterface().removeFilter(recoverySlate);
                         engine.getGlInterface().setForceRender(false);
                         recoverySlate = null;
+                        manualSwitch = sawDetach = false;
                         if (restoreMic && engine.getAudioSource() instanceof MicrophoneSource mic) mic.unMute();
                         restoreMic = false;
                         engine.requestKeyframe();
                         put("Camera feed restored. Continuing the existing broadcast.");
+                        controls();
                     } catch (RuntimeException e) { reset("Camera recovery failed. Broadcast stopped."); }
                 } else MainActivity.this.ready(g,message);
             }
             @Override public void lost(String message) {
                 if (generation != g || cameraEpoch != epoch || engine == null) return;
-                if (recoverySlate != null) return; // bounded recovery loop owns retries
+                if (recoverySlate != null) {
+                    if (manualSwitch) sawDetach = true;
+                    return; // bounded recovery loop owns retries
+                }
                 if (!CameraRecovery.canHold(recoveryArmed,state == State.PUBLISHING,activeSynthetic,cameraIdentity)) {
                     reset(message + " Connect again to restart."); return;
                 }
+                manualSwitch = false;
+                sawDetach = true;
                 beginRecovery(g);
             }
         },expected);
     }
 
+    private void requestCameraSwitch() {
+        if (!CameraRecovery.canHold(recoveryArmed,state == State.PUBLISHING,activeSynthetic,cameraIdentity)
+            || manualSwitch) return;
+        manualSwitch = true;
+        if (recoverySlate == null) {
+            sawDetach = false;
+            beginRecovery(generation);
+        } else {
+            // An automatic recovery slate is already active. Explicitly widen
+            // this one recovery to permit a different sole USB camera model.
+            sawDetach = true;
+            put("Switch camera: unplug the old camera and connect the new one.");
+            controls();
+        }
+    }
     private void beginRecovery(int g) {
         try {
             if (engine.getAudioSource() instanceof MicrophoneSource mic) {
@@ -456,9 +490,12 @@ public final class MainActivity extends Activity {
             engine.getGlInterface().addFilter(recoverySlate);
             engine.getGlInterface().setForceRender(true,StreamPolicy.FPS);
             long now = android.os.SystemClock.elapsedRealtime();
-            recoveryDeadline = now + CameraRecovery.HOLD_MS;
+            recoveryDeadline = now + recoveryHoldMs;
             nextRecoveryAttempt = now + CameraRecovery.INITIAL_DELAY_MS;
-            put("Camera lost. Sending reconnecting slate; mic muted.");
+            put(manualSwitch
+                ? "Switch camera: unplug the old camera and connect the new one."
+                : "Camera lost. Sending reconnecting slate; mic muted.");
+            controls();
             try { engine.requestKeyframe(); } catch (RuntimeException ignored) {}
             ui.postDelayed(() -> checkRecovery(g),1000);
         } catch (RuntimeException e) { reset("Could not hold the stream safely. Broadcast stopped."); }
@@ -469,9 +506,10 @@ public final class MainActivity extends Activity {
         if (CameraRecovery.expired(now,recoveryDeadline)) {
             reset("Camera recovery timed out. Broadcast stopped."); return;
         }
-        if (now >= nextRecoveryAttempt && UsbCameraSource.soleMatchingCamera(this,cameraIdentity)) {
+        CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(this);
+        if (now >= nextRecoveryAttempt && CameraRecovery.canSelect(cameraIdentity,candidate,manualSwitch,sawDetach)) {
             nextRecoveryAttempt = now + CameraRecovery.RETRY_MS;
-            try { engine.changeVideoSource(newCamera(g,cameraIdentity)); }
+            try { engine.changeVideoSource(newCamera(g,candidate)); }
             catch (RuntimeException e) { reset("Could not restore camera safely. Broadcast stopped."); return; }
         }
         ui.postDelayed(() -> checkRecovery(g),1000);
@@ -497,7 +535,8 @@ public final class MainActivity extends Activity {
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+            .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+                + (recoveryArmed ? " Camera recovery is enabled: the existing broadcast may stay online with a muted slate for up to " + (recoveryHoldMs/60_000L) + " minutes." : ""))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
@@ -580,6 +619,7 @@ public final class MainActivity extends Activity {
         recoverySlate = null;
         cameraIdentity = null;
         restoreMic = false;
+        manualSwitch = sawDetach = false;
         ++cameraEpoch;
         if (old != null) {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
