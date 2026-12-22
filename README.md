@@ -103,3 +103,5 @@ start private test** explicitly prepares the selected camera, waits for a real
 frame, and starts only that private ingest. Synthetic test patterns are
 permitted solely in this lab. Ordinary Connect source remains preview-only;
 changing destinations, leaving the app, or Stop cancels pending quick-start.
+
+A private-lab adaptive bitrate experiment is being evaluated against throttled Wi-Fi links. It treats the quality preset as a ceiling, preserves the audio and video session, and responds to send-queue congestion rather than simply treating low measured bitrate as a bad connection. See [field qualification](docs/FIELD_TEST.md#adaptive-bitrate-experiment). Public streams retain fixed bitrate until network and device qualification is complete.

@@ -6,119 +6,118 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.*;
+import android.widget.CheckBox;
+import android.widget.Spinner;
 import androidx.test.platform.app.InstrumentationRegistry;
-import com.pedro.encoder.input.sources.audio.MicrophoneSource;
-import com.pedro.library.rtmp.RtmpStream;
+import com.pedro.encoder.input.sources.audio.SilenceAudioSource;
 import org.junit.Test;
-import java.lang.reflect.*;
-import java.util.ArrayList;
-import java.util.List;
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
-/** Actual private ingest with a controlled synthetic source loss; no real camera or mic. */
+/** Tests real lab encoder continuity without routing a fake source through the Activity. */
 public final class RecoverySlateDeviceTest {
     @Test public void slateKeepsSamePrivateStreamAliveAndCanRestoreThenStop() {
-        scenario(false);
+        StableCameraCompositor bridge = newFixture();
+        try (var lab = publisher(bridge)) {
+            lab.qualifyOriginalMarker();
+            long before = lab.stream.getStreamClient().getSentVideoFrames();
+            bridge.delayReplacement(3_200);
+            BridgeLabDeviceTest.await("clocked slate", 1_500, bridge, lab.failed,
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE);
+            BridgeLabDeviceTest.await("sent slate frames", 2_500, bridge, lab.failed,
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE
+                    && lab.stream.getStreamClient().getSentVideoFrames() > before + 15);
+            BridgeLabDeviceTest.await("fresh replacement texture", 7_000, bridge, lab.failed,
+                () -> bridge.presented() == StableCameraCompositor.Phase.REPLACEMENT);
+            lab.keyframe();
+            long after = lab.stream.getStreamClient().getSentVideoFrames();
+            BridgeLabDeviceTest.await("replacement frames sent", 3_500, bridge, lab.failed,
+                () -> lab.stream.getStreamClient().getSentVideoFrames() > after + 20);
+            assertSame(bridge, lab.stream.getVideoSource());
+            assertTrue(lab.stream.getAudioSource() instanceof SilenceAudioSource);
+            assertEquals(1, lab.connected.get());
+            assertEquals(1, bridge.cutovers());
+        }
+        assertFalse(bridge.isRunning());
     }
+
     @Test public void slateTimeoutStopsWithoutStartingANewSession() {
-        scenario(true);
+        StableCameraCompositor bridge = newFixture();
+        try (var lab = publisher(bridge)) {
+            lab.qualifyOriginalMarker();
+            long start = SystemClock.elapsedRealtime();
+            long deadline = start + 4_500; // Shortened lab hold; no changes to Activity presets.
+            long sent = lab.stream.getStreamClient().getSentVideoFrames();
+            bridge.showSlate();
+            BridgeLabDeviceTest.await("slate shown", 1_500, bridge, lab.failed,
+                () -> bridge.presented() == StableCameraCompositor.Phase.SLATE);
+            bridge.warmWithoutFrames(1_200);
+            BridgeLabDeviceTest.await("candidate expired", 3_500, bridge, lab.failed,
+                () -> "Candidate timed out without a drawable frame".equals(bridge.candidateResult()));
+            BridgeLabDeviceTest.await("slate continuing until hold expiry", 5_000, bridge, lab.failed,
+                () -> CameraRecovery.expired(SystemClock.elapsedRealtime(), deadline)
+                    && lab.stream.getStreamClient().getSentVideoFrames() > sent + 20);
+            assertEquals(StableCameraCompositor.Phase.SLATE, bridge.presented());
+            assertEquals(0, bridge.cutovers());
+            assertSame(bridge, lab.stream.getVideoSource());
+            assertEquals(1, lab.connected.get());
+        } // Lab harness stops its original publisher at the deadline; no restart.
+        assertFalse(bridge.isRunning());
     }
-    private void scenario(boolean timeout) {
+
+    @Test public void activityShowsRecoveryOptInOnlyInPrivateLabAndDefaultsOff() {
+        assumeTrue(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
-        Bundle args=InstrumentationRegistry.getArguments();
-        String url=args.getString("lab_server","");
-        String key=args.getString("lab_key","");
-        StreamPolicy.endpoint(StreamPolicy.Mode.LAB,url,key,true);
-        MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class)
+        MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(), MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             inst.waitForIdleSync();
+            inst.runOnMainSync(() -> platform(activity.getWindow().getDecorView()).setSelection(0));
+            inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
-                view(a, Spinner.class, "Kick").setSelection(2);
-                for(View v : views(a)) if(v instanceof CheckBox c &&
-                    c.getText().toString().contains("Synthetic video")) c.setChecked(true);
+                View decor = activity.getWindow().getDecorView();
+                assertFalse(optIn(decor).isShown());
+                platform(decor).setSelection(2);
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
-                List<EditText> fields=new ArrayList<>();
-                for(View v:views(a)) if(v instanceof EditText e)fields.add(e);
-                fields.get(0).setText(url); fields.get(1).setText(key);
-                button(a,"Connect source").performClick();
+                CheckBox optIn = optIn(activity.getWindow().getDecorView());
+                assertTrue(optIn.isShown());
+                assertFalse(optIn.isChecked());
             });
-            await(inst,a,"READY",18_000);
-            inst.runOnMainSync(() -> button(a,"Go live").performClick());
-            await(inst,a,"PUBLISHING",18_000);
-            SystemClock.sleep(1800);
-            final RtmpStream[] stream={null};
-            final long[] sent={0};
-            inst.runOnMainSync(() -> {
-                stream[0]=(RtmpStream)field(a,"engine");
-                assertTrue(stream[0].getVideoSource() instanceof PatternSource);
-                assertTrue(((MicrophoneSource)stream[0].getAudioSource()).isMuted());
-                assertTrue(stream[0].isStreaming());
-                sent[0]=stream[0].getStreamClient().getSentVideoFrames();
-                assertTrue(sent[0]>0);
-                ((PatternSource)stream[0].getVideoSource()).pauseFramesForTest();
-                // Synthetic capture is never authorized to trigger real recovery itself.
-                // This test explicitly calls the private state transition only on localhost/LAN.
-                if(timeout)setLong(a,"recoveryHoldMs",4500);
-                invoke(a,"beginRecovery",new Class[]{int.class},(int)field(a,"generation"));
-                assertNotNull(field(a,"recoverySlate"));
-            });
-            SystemClock.sleep(2400);
-            inst.runOnMainSync(() -> {
-                assertSame(stream[0],field(a,"engine"));
-                assertTrue(stream[0].getVideoSource() instanceof RecoverySlateSource);
-                assertTrue(stream[0].isStreaming());
-                assertTrue(((MicrophoneSource)stream[0].getAudioSource()).isMuted());
-                assertTrue("Slate must drive encoder packets even with pattern paused",
-                    stream[0].getStreamClient().getSentVideoFrames()>sent[0]+10);
-            });
-            if(timeout){
-                await(inst,a,"STOPPED",8_000);
-                inst.runOnMainSync(() -> assertNull(field(a,"engine")));
-            }else{
-                inst.runOnMainSync(() -> {
-                    int g=(int)field(a,"generation"), epoch=(int)field(a,"cameraEpoch");
-                    stream[0].changeVideoSource(new PatternSource(
-                        () -> a.runOnUiThread(() -> invoke(a,"finishRecovery",new Class[]{int.class,int.class},g,epoch))));
-                });
-                SystemClock.sleep(1800);
-                inst.runOnMainSync(() -> {
-                    assertNull(field(a,"recoverySlate"));
-                    assertSame(stream[0],field(a,"engine"));
-                    assertTrue(stream[0].isStreaming());
-                    assertTrue(((MicrophoneSource)stream[0].getAudioSource()).isMuted());
-                    button(a,"Stop").performClick();
-                    assertNull(field(a,"engine"));
-                });
-            }
-        } finally { inst.runOnMainSync(a::finish); }
-    }
-    private static Object field(MainActivity a,String name){
-        try{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(a);}
-        catch(ReflectiveOperationException e){throw new AssertionError(e);}
-    }
-    private static void setLong(MainActivity a,String name,long value){
-        try{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);f.setLong(a,value);}
-        catch(ReflectiveOperationException e){throw new AssertionError(e);}
-    }
-    private static void invoke(MainActivity a,String name,Class<?>[] types,Object... args){
-        try{Method m=MainActivity.class.getDeclaredMethod(name,types);m.setAccessible(true);m.invoke(a,args);}
-        catch(ReflectiveOperationException e){throw new AssertionError(e);}
-    }
-    private static void await(Instrumentation inst,MainActivity a,String state,long timeout){
-        long deadline=SystemClock.uptimeMillis()+timeout;String[] actual={""};
-        while(SystemClock.uptimeMillis()<deadline){
-            inst.runOnMainSync(() -> actual[0]=field(a,"state").toString());
-            if(state.equals(actual[0]))return;
-            SystemClock.sleep(200);
+        } finally {
+            inst.runOnMainSync(activity::finish);
         }
-        fail("Expected "+state+" actual "+actual[0]);
     }
-    private static List<View> views(MainActivity a){List<View> all=new ArrayList<>();collect(a.getWindow().getDecorView(),all);return all;}
-    private static void collect(View v,List<View> all){all.add(v);if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),all);}
-    private static Button button(MainActivity a,String label){for(View v:views(a))if(v instanceof Button b&&b.getText().toString().equalsIgnoreCase(label))return b;throw new AssertionError(label);}
-    private static Spinner view(MainActivity a,Class<Spinner> ignored,String first){for(View v:views(a))if(v instanceof Spinner s&&first.equals(s.getItemAtPosition(0)))return s;throw new AssertionError(first);}
+
+    private static StableCameraCompositor newFixture() {
+        assumeTrue(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
+        Bundle args = InstrumentationRegistry.getArguments();
+        assumeTrue("Requires a disposable trusted private receiver",
+            args.containsKey("lab_server") && args.containsKey("lab_key"));
+        return StableCameraCompositor.fixture();
+    }
+
+    private static BridgeLabDeviceTest.PrivatePublisher publisher(StableCameraCompositor bridge) {
+        Bundle args = InstrumentationRegistry.getArguments();
+        return new BridgeLabDeviceTest.PrivatePublisher(bridge, args.getString("lab_server"), args.getString("lab_key"));
+    }
+
+    private static Spinner platform(View v) {
+        if (v instanceof Spinner s && "Kick".equals(s.getItemAtPosition(0))) return s;
+        if (v instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            Spinner result = platform(group.getChildAt(i));
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    private static CheckBox optIn(View v) {
+        if (v instanceof CheckBox b && b.getText().toString().startsWith("Keep stream open")) return b;
+        if (v instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            CheckBox result = optIn(group.getChildAt(i));
+            if (result != null) return result;
+        }
+        return null;
+    }
 }

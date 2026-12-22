@@ -13,6 +13,7 @@ import android.net.Uri;
 import java.io.InputStream;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,16 +22,18 @@ import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.*;
 import com.pedro.common.ConnectChecker;
+import com.pedro.common.StreamingStatsReport;
 import com.pedro.common.VideoCodec;
 import com.pedro.encoder.input.audio.CustomAudioEffect;
 import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.video.VideoSource;
 import com.pedro.library.rtmp.RtmpStream;
 import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
-import com.pedro.encoder.utils.gl.TranslateTo;
+import static com.pocketroar.wired.StudioColors.*;
 
 public final class MainActivity extends Activity {
     private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
@@ -39,7 +42,8 @@ public final class MainActivity extends Activity {
     private int generation = 0;
     private boolean labAvailable;
     private RtmpStream engine;
-    private TextView headline, stats, deviceStatus;
+    private TextView headline, stats, deviceStatus, monitorBadge;
+    private StudioUi studio;
     private DeviceStatusReader deviceStatusReader;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
@@ -53,13 +57,16 @@ public final class MainActivity extends Activity {
     private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, switchCamera, quickLab;
     private DestinationVault vault;
     private TextView platformNote;
-    private static final int MINT = Color.rgb(94,242,186);
-    private static final int MUTED = Color.rgb(165,180,185);
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality, recoveryTimeout;
-    private CheckBox pattern, holdOnCameraLoss;
+    private CheckBox pattern, adaptive, holdOnCameraLoss;
+    private AdaptiveVideoBitrate controller;
+    private AdaptiveFramePressure framePressure;
+    private int requestedFps;
+    private int configuredBitrate, requestedBitrate;
+    private long queueBytes;
     private boolean pendingStart, pendingLabStart, everSent, activeSynthetic, recoveryArmed, manualSwitch, sawDetach;
     private int cameraEpoch;
     private CameraRecovery.Identity cameraIdentity;
@@ -89,38 +96,74 @@ public final class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
         labAvailable = BuildConfig.WIRED_DEBUG_MODE && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         vault = new DestinationVault(getApplicationContext());
+        studio = new StudioUi(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(Color.rgb(18,22,26));
+        root.setBackgroundColor(WINDOW);
         root.setPadding(dp(12), dp(10), dp(12), dp(10));
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(dp(12) + safe.left, dp(10) + safe.top, dp(12) + safe.right, dp(10) + safe.bottom);
+                return insets;
+            });
+        }
 
         LinearLayout monitor = new LinearLayout(this);
         monitor.setOrientation(LinearLayout.VERTICAL);
-        root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3));
-        TextView wordmark = new TextView(this);
-        wordmark.setText("POCKETROAR  /  WIRED");
-        wordmark.setTextColor(MINT);
-        wordmark.setTextSize(13);
-        wordmark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        wordmark.setLetterSpacing(0.10f);
-        monitor.addView(wordmark);
-        headline = new TextView(this);
-        headline.setTextSize(16);
-        headline.setTextColor(Color.WHITE);
-        headline.setPadding(0,dp(6),0,dp(6));
-        monitor.addView(headline, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3.2f));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView mark = studio.text("PR", 12, MINT);
+        mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        mark.setGravity(Gravity.CENTER);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        mark.setBackground(studio.shape(MINT_SHADE, 9, 0));
+        header.addView(mark, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        TextView wordmark = studio.text("PocketRoar", 19, TEXT);
+        wordmark.setSingleLine(true);
+        wordmark.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        studio.heading(wordmark);
+        LinearLayout.LayoutParams logo = new LinearLayout.LayoutParams(0, -2, 1);
+        logo.setMarginStart(dp(9));
+        header.addView(wordmark, logo);
+        monitorBadge = studio.text("", 11, SECONDARY);
+        monitorBadge.setId(R.id.monitor_state);
+        monitorBadge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        monitorBadge.setSingleLine();
+        header.addView(monitorBadge, new LinearLayout.LayoutParams(-2, -2));
+        monitor.addView(header);
         preview = new SurfaceView(this);
+        preview.setId(R.id.camera_monitor);
         preview.setContentDescription("Wired camera preview");
-        monitor.addView(preview, new LinearLayout.LayoutParams(-1,0,1));
-        stats = new TextView(this);
-        stats.setTextSize(12);
-        stats.setTextColor(MUTED);
-        monitor.addView(stats);
+        LinearLayout.LayoutParams surfaceSlot = new LinearLayout.LayoutParams(-1, 0, 1);
+        surfaceSlot.topMargin = dp(8);
+        surfaceSlot.bottomMargin = dp(7);
+        monitor.addView(studio.monitor(preview), surfaceSlot);
+
+        LinearLayout streamDetails = new LinearLayout(this);
+        streamDetails.setOrientation(LinearLayout.VERTICAL);
+        streamDetails.setMinimumHeight(dp(48));
+        streamDetails.setTooltipText("Stream details");
+        streamDetails.setOnClickListener(v -> {
+            CharSequence metrics = stats.getText();
+            new AlertDialog.Builder(this).setTitle("Stream details")
+                .setMessage(headline.getText() + (metrics.length() == 0 ? "" : "\n\n" + metrics))
+                .setPositiveButton("Close", null).show();
+        });
+        headline = studio.text("", 13, TEXT);
+        headline.setLines(2);
+        headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        headline.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        streamDetails.addView(headline, new LinearLayout.LayoutParams(-1, -2));
+        stats = studio.text("", 12, SECONDARY);
+        stats.setLines(2);
+        stats.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        streamDetails.addView(stats, new LinearLayout.LayoutParams(-1, -2));
+        monitor.addView(streamDetails, new LinearLayout.LayoutParams(-1, -2));
         deviceStatusReader = new DeviceStatusReader(this);
-        deviceStatus = new TextView(this);
+        deviceStatus = studio.text("", 11, SECONDARY);
         deviceStatus.setId(R.id.device_status);
-        deviceStatus.setTextSize(11);
-        deviceStatus.setTextColor(MUTED);
         // Reserve height so a new warning cannot resize the active preview surface.
         deviceStatus.setLines(2);
         deviceStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -128,22 +171,28 @@ public final class MainActivity extends Activity {
 
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
-        options.setPadding(dp(10), 0, 0, 0);
+        options.setPadding(dp(11), dp(10), dp(11), dp(10));
         ScrollView settings = new ScrollView(this);
+        settings.setId(R.id.studio_settings);
+        settings.setBackground(studio.shape(PANEL, 14, STROKE));
+        settings.setFillViewport(true);
         settings.addView(options);
-        root.addView(settings, new LinearLayout.LayoutParams(0, -1, 2));
+        LinearLayout.LayoutParams settingsSlot = new LinearLayout.LayoutParams(0, -1, 2);
+        settingsSlot.setMarginStart(dp(12));
+        root.addView(settings, settingsSlot);
+        TextView setup = studio.text("Setup", 17, TEXT);
+        studio.heading(setup);
+        options.addView(setup);
         destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
             new String[]{"Kick","Custom RTMPS"});
         String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
         destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
         options.addView(section("DESTINATION"));
         options.addView(destination);
-        platformNote = new TextView(this);
-        platformNote.setTextColor(MUTED);
-        platformNote.setTextSize(12);
-        options.addView(platformNote);
+        platformNote = studio.text("", 12, SECONDARY);
+        addSpaced(options, platformNote, 5);
         creatorSetup = button("Open creator setup");
-        options.addView(creatorSetup);
+        addSpaced(options, creatorSetup, 4);
         creatorSetup.setOnClickListener(v -> {
             if (engine != null) return;
             String url = mode() == StreamPolicy.Mode.KICK ? "https://dashboard.kick.com/channel/stream" :
@@ -153,19 +202,19 @@ public final class MainActivity extends Activity {
                 catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
             }
         });
-        server = field("Server URL (from platform dashboard)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        key = field("Stream key (encrypted on device)", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        options.addView(server);
-        options.addView(key);
+        server = field("From platform dashboard", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        key = field("Encrypted on this device", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        addCredential(options, "Server URL", server);
+        addCredential(options, "Stream key", key);
         LinearLayout credentialsRow = new LinearLayout(this);
         saveDestination = button("Save");
         forgetDestination = button("Forget");
-        credentialsRow.addView(saveDestination,new LinearLayout.LayoutParams(0,-2,1));
-        credentialsRow.addView(forgetDestination,new LinearLayout.LayoutParams(0,-2,1));
-        options.addView(credentialsRow);
+        addAction(credentialsRow, saveDestination, 1, 0);
+        addAction(credentialsRow, forgetDestination, 1, 6);
+        addSpaced(options, credentialsRow, 6);
         quickLab = button("Connect & start private test");
         quickLab.setVisibility(View.GONE);
-        options.addView(quickLab);
+        addSpaced(options, quickLab, 6);
         quickLab.setOnClickListener(v -> quickStartLab());
         saveDestination.setOnClickListener(v -> {
             if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
@@ -192,25 +241,40 @@ public final class MainActivity extends Activity {
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
+        adaptive = new CheckBox(this);
+        adaptive.setText("Adaptive bitrate (private lab experiment)");
+        adaptive.setTextSize(13);
+        adaptive.setTextColor(TEXT);
+        adaptive.setMinimumHeight(dp(48));
+        adaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(adaptive);
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
         options.addView(section("GRAPHICS"));
         options.addView(overlay);
         pickOverlay = button("Choose graphic");
-        options.addView(pickOverlay);
+        addSpaced(options, pickOverlay, 4);
         pickOverlay.setOnClickListener(v -> openGraphicPicker(PICK_GRAPHIC));
         pattern = new CheckBox(this);
         pattern.setText("Synthetic video (private lab only)");
+        pattern.setTextSize(13);
+        pattern.setTextColor(TEXT);
+        pattern.setMinimumHeight(dp(48));
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        pattern.setOnCheckedChangeListener((view, checked) -> controls());
         options.addView(pattern);
         holdOnCameraLoss = new CheckBox(this);
         holdOnCameraLoss.setChecked(false);
         holdOnCameraLoss.setText("Keep stream open during camera loss or swap (private lab only)");
+        holdOnCameraLoss.setTextSize(13);
+        holdOnCameraLoss.setTextColor(TEXT);
+        holdOnCameraLoss.setMinimumHeight(dp(48));
+        holdOnCameraLoss.setOnCheckedChangeListener((view, checked) -> controls());
         holdOnCameraLoss.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(holdOnCameraLoss);
         pickRecoveryGraphic = button(getString(R.string.private_slate_choose));
         clearRecoveryGraphic = button(getString(R.string.private_slate_clear));
-        options.addView(pickRecoveryGraphic);
-        options.addView(clearRecoveryGraphic);
+        addSpaced(options, pickRecoveryGraphic, 4);
+        addSpaced(options, clearRecoveryGraphic, 4);
         pickRecoveryGraphic.setOnClickListener(v -> {
             if (canEditRecoveryGraphic()) openGraphicPicker(PICK_RECOVERY_GRAPHIC);
         });
@@ -224,10 +288,10 @@ public final class MainActivity extends Activity {
         options.addView(recoveryTimeout);
         switchCamera = button("Switch camera");
         switchCamera.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
-        options.addView(switchCamera);
+        addSpaced(options, switchCamera, 4);
         switchCamera.setOnClickListener(v -> requestCameraSwitch());
         resumeRecoveryMic = button(getString(R.string.private_slate_resume_mic));
-        options.addView(resumeRecoveryMic);
+        addSpaced(options, resumeRecoveryMic, 4);
         resumeRecoveryMic.setOnClickListener(v -> {
             if (!canResumeRecoveryMic()) return;
             if (engine.getAudioSource() instanceof MicrophoneSource mic) {
@@ -239,12 +303,15 @@ public final class MainActivity extends Activity {
         });
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
-        connect = button("Connect source"); row.addView(connect,new LinearLayout.LayoutParams(0,-2,1.3f));
-        go = button("Go live"); go.setTextColor(MINT); row.addView(go,new LinearLayout.LayoutParams(0,-2,1f));
-        stop = button("Stop"); row.addView(stop,new LinearLayout.LayoutParams(0,-2,.8f));
-        monitor.addView(row);
+        connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
+        go = studio.button("Go live", StudioUi.Action.PRIMARY);
+        stop = studio.button("Stop", StudioUi.Action.STOP);
+        addAction(row, connect, 1.35f, 0);
+        addAction(row, go, 1, 7);
+        addAction(row, stop, .83f, 7);
+        addSpaced(monitor, row, 6);
         checkUsb = button("Check USB connection");
-        options.addView(checkUsb);
+        addSpaced(options, checkUsb, 4);
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
 
         connect.setOnClickListener(v -> {
@@ -303,7 +370,7 @@ public final class MainActivity extends Activity {
             SLATE_IO.execute(() -> {
                 Bitmap savedSlate = store.load();
                 ui.post(() -> {
-                    if (request != slateRequest || isDestroyed() || isFinishing() || engine != null) return;
+                    if (request != slateRequest || isDestroyed() || isFinishing()) return;
                     slateBusy = false;
                     recoveryGraphic = savedSlate;
                     controls();
@@ -312,23 +379,40 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private int dp(float size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+    private int dp(float size) { return studio.dp(size); }
+
+    private void addSpaced(LinearLayout parent, View view, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(gap);
+        parent.addView(view, params);
+    }
+
+    private void addAction(LinearLayout row, Button button, float weight, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, weight);
+        params.setMarginStart(dp(gap));
+        row.addView(button, params);
+    }
+
+    private void addCredential(LinearLayout parent, String label, EditText input) {
+        TextView text = studio.text(label, 12, SECONDARY);
+        text.setLabelFor(input.getId());
+        addSpaced(parent, text, 9);
+        addSpaced(parent, input, 4);
+    }
+
     private TextView section(String value) {
-        TextView t = new TextView(this);
-        t.setText(value); t.setTextSize(11); t.setTextColor(MUTED); t.setLetterSpacing(0.13f);
-        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); t.setPadding(0,dp(9),0,dp(3));
-        return t;
+        TextView label = studio.text(value, 11, SECONDARY);
+        studio.heading(label);
+        label.setLetterSpacing(.10f);
+        label.setPadding(0, dp(12), 0, dp(5));
+        return label;
     }
-    private Spinner spinner(String[] items) {
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,items);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(a);
-        return s;
-    }
-    private Button button(String text) { Button b = new Button(this); b.setText(text); return b; }
+
+    private Spinner spinner(String[] items) { return studio.spinner(items); }
+    private Button button(String text) { return studio.button(text, StudioUi.Action.SECONDARY); }
     private EditText field(String hint, int kind) {
         EditText e = new EditText(this);
+        e.setId(View.generateViewId());
         e.setSingleLine(true);
         e.setTextSize(14);
         e.setHint(hint);
@@ -336,6 +420,7 @@ public final class MainActivity extends Activity {
         e.setSaveEnabled(false);
         e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        studio.field(e);
         return e;
     }
 
@@ -390,7 +475,7 @@ public final class MainActivity extends Activity {
                 if (request != slateRequest || isDestroyed() || isFinishing()) return;
                 slateBusy = false;
                 if (saved) recoveryGraphic = image;
-                if (mode() == StreamPolicy.Mode.LAB) put(getString(saved
+                if (engine == null && mode() == StreamPolicy.Mode.LAB) put(getString(saved
                     ? (image == null ? R.string.private_slate_default : R.string.private_slate_saved)
                     : R.string.private_slate_rejected));
                 controls();
@@ -446,7 +531,28 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private void put(String message) { headline.setText(message); }
+    private void put(String message) {
+        if (!message.contentEquals(headline.getText())) {
+            headline.setText(message);
+            headline.setContentDescription(message);
+        }
+    }
+
+    private void renderMonitorBadge() {
+        switch (state) {
+            case IDLE -> studio.pill(monitorBadge, "STANDBY", SECONDARY, CONTROL);
+            case PREVIEW -> studio.pill(monitorBadge, "PREPARING", AMBER, AMBER_SHADE);
+            case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
+            case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
+            case PUBLISHING -> {
+                if (recoveryArmed && recoveryDeadline != 0)
+                    studio.pill(monitorBadge, "RECOVERING", AMBER, AMBER_SHADE);
+                else if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
+                else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
+            }
+            case STOPPED -> studio.pill(monitorBadge, "STOPPED", SECONDARY, CONTROL);
+        }
+    }
     private boolean canEditDestination() {
         return state != State.CONNECTING && state != State.PUBLISHING;
     }
@@ -454,19 +560,26 @@ public final class MainActivity extends Activity {
         stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
             ? "Synthetic preview: select Private Wi-Fi lab to publish."
             : "Preview only. Nothing is being sent.");
+        stats.setContentDescription(stats.getText());
     }
+    private boolean awaitsPrivateSlate() {
+        return slateBusy && CameraRecovery.canArm(labAvailable, mode(), pattern.isChecked(), holdOnCameraLoss.isChecked());
+    }
+
     private void controls() {
+        renderMonitorBadge();
         boolean idle = engine == null;
-        connect.setEnabled(idle && !slateBusy);
+        connect.setEnabled(idle && !awaitsPrivateSlate());
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
         go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && !slateBusy && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
+        quickLab.setEnabled(labAvailable && !awaitsPrivateSlate() && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
+        adaptive.setEnabled(idle);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable && privateCameraBridge == null);
@@ -474,6 +587,9 @@ public final class MainActivity extends Activity {
         holdOnCameraLoss.setEnabled(idle);
         recoveryTimeout.setEnabled(idle);
         boolean showSlate = labAvailable && mode() == StreamPolicy.Mode.LAB;
+        holdOnCameraLoss.setVisibility(showSlate ? View.VISIBLE : View.GONE);
+        recoveryTimeout.setVisibility(showSlate ? View.VISIBLE : View.GONE);
+        switchCamera.setVisibility(recoveryArmed && state == State.PUBLISHING ? View.VISIBLE : View.GONE);
         pickRecoveryGraphic.setVisibility(showSlate ? View.VISIBLE : View.GONE);
         clearRecoveryGraphic.setVisibility(showSlate ? View.VISIBLE : View.GONE);
         pickRecoveryGraphic.setEnabled(canEditRecoveryGraphic());
@@ -485,7 +601,7 @@ public final class MainActivity extends Activity {
     }
 
     private void quickStartLab() {
-        if (slateBusy || !labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
+        if (awaitsPrivateSlate() || !labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
         try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
         if (state == State.READY) { requestStart(); return; }
@@ -498,7 +614,7 @@ public final class MainActivity extends Activity {
     }
 
     private void prepare() {
-        if (slateBusy || engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (awaitsPrivateSlate() || engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
         final boolean synthetic = labAvailable && pattern.isChecked();
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
             pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
@@ -545,6 +661,7 @@ public final class MainActivity extends Activity {
             s.getStreamClient().setTlsHostVerification(true); // RTMPS must verify certificate hostname.
             s.getStreamClient().setReTries(0);
             int b = StreamPolicy.bitrate(quality.getSelectedItemPosition());
+            configuredBitrate = b;
             if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0)
                 || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
                 reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
@@ -752,6 +869,12 @@ public final class MainActivity extends Activity {
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
+        queueBytes = 0;
+        requestedBitrate = configuredBitrate;
+        requestedFps = StreamPolicy.FPS;
+        controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
+            ? new AdaptiveVideoBitrate(configuredBitrate) : null;
+        framePressure = controller == null ? null : new AdaptiveFramePressure();
         put("Connecting. Not live yet.");
         controls();
         try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
@@ -789,6 +912,33 @@ public final class MainActivity extends Activity {
                 ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
             }
             @Override public void onNewBitrate(long bitrate) { ui.post(() -> { if (g == generation) reportedBitrate = bitrate; }); }
+            @Override public void onStreamingStats(StreamingStatsReport report) {
+                ui.post(() -> {
+                    if (g != generation || state != State.PUBLISHING || engine == null) return;
+                    queueBytes = report.getQueueBytesOut();
+                    if (controller == null) return;
+                    int next = controller.update(report);
+                    try {
+                        // The codec method has no positive acknowledgement; report this as a requested target.
+                        if (next != requestedBitrate) {
+                            engine.setVideoBitrateOnFly(next);
+                            requestedBitrate = next;
+                        }
+                        if (framePressure != null) {
+                            var c = engine.getStreamClient();
+                            int cadence = framePressure.update(queueBytes,requestedBitrate,c.getDroppedVideoFrames(),c.getDroppedAudioFrames());
+                            if (cadence != requestedFps) {
+                                engine.getGlInterface().forceFpsLimit(cadence);
+                                requestedFps = cadence;
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        controller = null;
+                        framePressure = null;
+                        put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
+                    }
+                });
+            }
             @Override public void onDisconnect() {
                 ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
             }
@@ -808,11 +958,14 @@ public final class MainActivity extends Activity {
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
         if (sent > 0 && !everSent && recoveryDeadline == 0) {
             everSent = true;
+            renderMonitorBadge();
             if (!recoveryArmed) put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab."
                 : "Video sent to ingest. Check the platform for public playback.");
         }
-        stats.setText("Video packets: " + sent + " · Dropped: " + client.getDroppedVideoFrames()
-            + " · Up: " + (reportedBitrate/1000) + " kb/s");
+        stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
+            + client.getDroppedVideoFrames() + " dropped\nTarget: " + (requestedBitrate / 1000)
+            + " kb/s  ·  Queue: " + (queueBytes / 1024) + " KiB  ·  FPS cap: " + requestedFps);
+        stats.setContentDescription(stats.getText());
         ui.postDelayed(() -> readMetrics(g),1000);
     }
     private void reset(String message) {
@@ -820,6 +973,8 @@ public final class MainActivity extends Activity {
         RtmpStream old = engine;
         StableCameraCompositor oldBridge = privateCameraBridge;
         engine = null;
+        controller = null;
+        framePressure = null;
         state = State.STOPPED;
         activeSynthetic = false;
         recoveryArmed = false;
@@ -837,6 +992,7 @@ public final class MainActivity extends Activity {
             try { old.release(); } catch (RuntimeException ignored) {}
         }
         stats.setText("");
+        stats.setContentDescription(null);
         put(message);
         controls();
     }
@@ -857,7 +1013,7 @@ public final class MainActivity extends Activity {
         if (!message.contentEquals(deviceStatus.getText())) {
             deviceStatus.setText(message);
             deviceStatus.setContentDescription(message);
-            deviceStatus.setTextColor(alert == DeviceReadiness.Alert.NONE ? MUTED : Color.rgb(255, 210, 120));
+            deviceStatus.setTextColor(alert == DeviceReadiness.Alert.NONE ? SECONDARY : AMBER);
         }
     }
 

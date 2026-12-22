@@ -151,7 +151,7 @@ public final class BridgeLabDeviceTest {
         assertEquals(1, slateSwaps.get());
     }
 
-    private static final class PrivatePublisher implements AutoCloseable {
+    static final class PrivatePublisher implements AutoCloseable {
         private final Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         final StableCameraCompositor bridge;
         final AtomicInteger connected = new AtomicInteger();
@@ -161,9 +161,13 @@ public final class BridgeLabDeviceTest {
         PrivatePublisher() { this(StableCameraCompositor.fixture()); }
 
         PrivatePublisher(StableCameraCompositor bridge) {
+            this(bridge, "rtmp://127.0.0.1:19355/live", "wired-bridge-test");
+        }
+
+        PrivatePublisher(StableCameraCompositor bridge, String server, String key) {
             this.bridge = bridge;
-            String endpoint = StreamPolicy.endpoint(StreamPolicy.Mode.LAB,
-                "rtmp://127.0.0.1:19355/live", "wired-bridge-test", true);
+            String endpoint = StreamPolicy.endpoint(StreamPolicy.Mode.LAB, server, key,
+                BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
             inst.runOnMainSync(() -> {
                 stream = new RtmpStream(inst.getTargetContext(), new ConnectChecker() {
                     @Override public void onConnectionStarted(String url) {}
@@ -208,7 +212,7 @@ public final class BridgeLabDeviceTest {
         }
     }
 
-    private static void await(String state, long maxMs, StableCameraCompositor bridge,
+    static void await(String state, long maxMs, StableCameraCompositor bridge,
                               AtomicReference<String> failure, BooleanSupplier ready) {
         long limit = SystemClock.elapsedRealtime() + maxMs;
         while (SystemClock.elapsedRealtime() < limit) {
