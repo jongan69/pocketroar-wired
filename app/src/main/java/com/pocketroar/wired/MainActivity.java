@@ -38,7 +38,16 @@ public final class MainActivity extends Activity {
     private int generation = 0;
     private boolean labAvailable;
     private RtmpStream engine;
-    private TextView headline, stats;
+    private TextView headline, stats, deviceStatus;
+    private DeviceStatusReader deviceStatusReader;
+    private DeviceReadiness.Snapshot lastDeviceSnapshot;
+    private final Runnable pollDeviceStatus = new Runnable() {
+        @Override public void run() {
+            lastDeviceSnapshot = deviceStatusReader.read();
+            updateDeviceStatus();
+            ui.postDelayed(this, 5_000L);
+        }
+    };
     private SurfaceView preview;
     private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, quickLab;
     private DestinationVault vault;
@@ -88,6 +97,15 @@ public final class MainActivity extends Activity {
         stats.setTextSize(12);
         stats.setTextColor(MUTED);
         monitor.addView(stats);
+        deviceStatusReader = new DeviceStatusReader(this);
+        deviceStatus = new TextView(this);
+        deviceStatus.setId(R.id.device_status);
+        deviceStatus.setTextSize(11);
+        deviceStatus.setTextColor(MUTED);
+        // Reserve height so a new warning cannot resize the active preview surface.
+        deviceStatus.setLines(2);
+        deviceStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        monitor.addView(deviceStatus, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
@@ -218,6 +236,7 @@ public final class MainActivity extends Activity {
                 saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
+                updateDeviceStatus();
                 controls();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
@@ -522,7 +541,60 @@ public final class MainActivity extends Activity {
         put(message);
         controls();
     }
+    private void updateDeviceStatus() {
+        if (lastDeviceSnapshot == null) return;
+        DeviceReadiness.Alert alert = DeviceReadiness.alert(lastDeviceSnapshot, mode() == StreamPolicy.Mode.LAB);
+        int warning = switch (alert) {
+            case CRITICAL_HEAT -> R.string.device_warn_critical_heat;
+            case NO_NETWORK -> R.string.device_warn_no_network;
+            case HOT_PHONE -> R.string.device_warn_hot;
+            case LOW_BATTERY -> R.string.device_warn_battery;
+            case UNVERIFIED_INTERNET -> R.string.device_warn_unverified;
+            case BATTERY_SAVER -> R.string.device_warn_saver;
+            case NONE -> 0;
+        };
+        String summary = describeDevice(lastDeviceSnapshot);
+        String message = warning == 0 ? summary : getString(R.string.device_warning_status, getString(warning), summary);
+        if (!message.contentEquals(deviceStatus.getText())) {
+            deviceStatus.setText(message);
+            deviceStatus.setContentDescription(message);
+            deviceStatus.setTextColor(alert == DeviceReadiness.Alert.NONE ? MUTED : Color.rgb(255, 210, 120));
+        }
+    }
+
+    private String describeDevice(DeviceReadiness.Snapshot snapshot) {
+        int link = switch (snapshot.link()) {
+            case UNKNOWN -> R.string.device_network_unknown;
+            case OFFLINE -> R.string.device_network_offline;
+            case WIFI -> R.string.device_network_wifi;
+            case MOBILE -> R.string.device_network_mobile;
+            case WIRED -> R.string.device_network_wired;
+            case VPN -> R.string.device_network_vpn;
+            case OTHER -> R.string.device_network_other;
+        };
+        int heat = switch (snapshot.heat()) {
+            case UNKNOWN -> R.string.device_heat_unknown;
+            case NORMAL -> R.string.device_heat_normal;
+            case WARM -> R.string.device_heat_warm;
+            case HOT -> R.string.device_heat_hot;
+            case CRITICAL -> R.string.device_heat_critical;
+        };
+        String battery = snapshot.battery() >= 0 ? getString(R.string.device_battery, snapshot.battery())
+            : getString(R.string.device_battery_unknown);
+        if (snapshot.charging() == DeviceReadiness.Charging.EXTERNAL_POWER) {
+            battery = getString(R.string.device_external_power, battery);
+        }
+        return getString(R.string.device_status, getString(link), battery, getString(heat));
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        ui.removeCallbacks(pollDeviceStatus);
+        pollDeviceStatus.run();
+    }
+
     @Override protected void onStop() {
+        ui.removeCallbacks(pollDeviceStatus);
         pendingLabStart = false;
         if (engine != null) reset("App left the foreground. Stream stopped.");
         super.onStop();
