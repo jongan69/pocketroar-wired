@@ -17,7 +17,12 @@ final class PatternSource extends VideoSource {
     private final Runnable first;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private HandlerThread worker;
-    private volatile boolean active;
+    private volatile boolean active, paused;
+    private final java.util.concurrent.atomic.AtomicReference<Runnable> resumed =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    // Instrumentation only exercises this producer in the private lab.
+    void pauseFramesForTest() { paused = true; }
+    void resumeFramesForTest(Runnable firstFrame) { resumed.set(firstFrame); paused = false; }
     private Runnable cleanup;
 
     PatternSource(Runnable first) { this.first = first; }
@@ -27,6 +32,8 @@ final class PatternSource extends VideoSource {
     @Override public synchronized void start(SurfaceTexture tex) {
         if (active) return;
         active = true;
+        paused = false;
+        resumed.set(null);
         setSurfaceTexture(tex);
         tex.setDefaultBufferSize(1280,720);
         final Surface surface = new Surface(tex);
@@ -40,6 +47,11 @@ final class PatternSource extends VideoSource {
             long frame;
             @Override public void run() {
                 if (!active || worker != thread) return;
+                if (paused) {
+                    ++frame;
+                    handler.postAtTime(this, Math.max(SystemClock.uptimeMillis()+1, start + frame * 1000 / 30));
+                    return;
+                }
                 try {
                     Canvas canvas = surface.lockCanvas(null);
                     try {
@@ -52,6 +64,8 @@ final class PatternSource extends VideoSource {
                         canvas.drawText("Frame " + frame, 65, 285, paint);
                     } finally { surface.unlockCanvasAndPost(canvas); }
                     if (frame == 0) first.run();
+                    Runnable callback = resumed.getAndSet(null);
+                    if (callback != null) callback.run();
                 } catch (RuntimeException ignored) { }
                 ++frame;
                 handler.postAtTime(this, Math.max(SystemClock.uptimeMillis()+1, start + frame * 1000 / 30));
@@ -60,6 +74,8 @@ final class PatternSource extends VideoSource {
     }
     @Override public synchronized void stop() {
         active = false;
+        paused = false;
+        resumed.set(null);
         worker = null;
         if (cleanup != null) cleanup.run();
         cleanup = null;

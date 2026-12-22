@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
     private boolean pendingStart, everSent, activeSynthetic, recoveryArmed, restoreMic, manualSwitch, sawDetach;
     private int cameraEpoch;
     private CameraRecovery.Identity cameraIdentity;
-    private ImageFilterRender recoverySlate;
+    private RecoverySlateSource recoverySlate;
     private long recoveryDeadline, nextRecoveryAttempt, recoveryHoldMs;
     private long reportedBitrate;
     private static final int PERMS = 72;
@@ -418,22 +418,8 @@ public final class MainActivity extends Activity {
                 if (generation != g || cameraEpoch != epoch || engine == null) return;
                 if (engine.getVideoSource() instanceof UsbCameraSource camera)
                     cameraIdentity = camera.identity();
-                if (recoverySlate != null && state == State.PUBLISHING) {
-                    if (CameraRecovery.expired(android.os.SystemClock.elapsedRealtime(),recoveryDeadline)) {
-                        reset("Camera recovery timed out. Broadcast stopped."); return;
-                    }
-                    try {
-                        engine.getGlInterface().removeFilter(recoverySlate);
-                        engine.getGlInterface().setForceRender(false);
-                        recoverySlate = null;
-                        manualSwitch = sawDetach = false;
-                        if (restoreMic && engine.getAudioSource() instanceof MicrophoneSource mic) mic.unMute();
-                        restoreMic = false;
-                        engine.requestKeyframe();
-                        put("Camera feed restored. Continuing the existing broadcast.");
-                        controls();
-                    } catch (RuntimeException e) { reset("Camera recovery failed. Broadcast stopped."); }
-                } else MainActivity.this.ready(g,message);
+                if (recoverySlate != null && state == State.PUBLISHING) finishRecovery(g,epoch);
+                else MainActivity.this.ready(g,message);
             }
             @Override public void lost(String message) {
                 if (generation != g || cameraEpoch != epoch || engine == null) return;
@@ -449,6 +435,23 @@ public final class MainActivity extends Activity {
                 beginRecovery(g);
             }
         },expected);
+    }
+
+    private void finishRecovery(int g,int epoch) {
+        if (generation != g || cameraEpoch != epoch || engine == null
+                || state != State.PUBLISHING || recoverySlate == null) return;
+        if (CameraRecovery.expired(android.os.SystemClock.elapsedRealtime(),recoveryDeadline)) {
+            reset("Camera recovery timed out. Broadcast stopped."); return;
+        }
+        try {
+            recoverySlate = null;
+            manualSwitch = sawDetach = false;
+            if (restoreMic && engine.getAudioSource() instanceof MicrophoneSource mic) mic.unMute();
+            restoreMic = false;
+            engine.requestKeyframe();
+            put("Camera feed restored. Continuing the existing broadcast.");
+            controls();
+        } catch (RuntimeException e) { reset("Camera recovery failed. Broadcast stopped."); }
     }
 
     private void requestCameraSwitch() {
@@ -472,23 +475,14 @@ public final class MainActivity extends Activity {
                 restoreMic = !mic.isMuted();
                 mic.mute();
             }
-            Bitmap slate = Bitmap.createBitmap(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(slate);
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            canvas.drawColor(Color.rgb(18,24,29));
-            p.setColor(MINT); p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); p.setTextSize(35);
-            canvas.drawText("POCKETROAR / WIRED", 72, 110, p);
-            p.setColor(Color.WHITE); p.setTextSize(65);
-            canvas.drawText("Camera reconnecting", 72, 325, p);
-            p.setColor(MUTED); p.setTextSize(31);
-            canvas.drawText("Stay tuned · microphone muted", 72, 390, p);
-            recoverySlate = new ImageFilterRender();
-            recoverySlate.setImage(slate);
-            recoverySlate.setScale(100f,100f);
-            recoverySlate.setPosition(0f,0f);
-            recoverySlate.setAlpha(1f);
-            engine.getGlInterface().addFilter(recoverySlate);
-            engine.getGlInterface().setForceRender(true,StreamPolicy.FPS);
+            // A forced GL redraw of a stopped producer did not maintain
+            // encoded packets in the device lab. Use a real clocked producer.
+            recoverySlate = new RecoverySlateSource(() -> ui.post(() -> {
+                if (generation == g && engine != null && recoverySlate != null) {
+                    try { engine.requestKeyframe(); } catch (RuntimeException ignored) {}
+                }
+            }));
+            engine.changeVideoSource(recoverySlate);
             long now = android.os.SystemClock.elapsedRealtime();
             recoveryDeadline = now + recoveryHoldMs;
             nextRecoveryAttempt = now + CameraRecovery.INITIAL_DELAY_MS;
