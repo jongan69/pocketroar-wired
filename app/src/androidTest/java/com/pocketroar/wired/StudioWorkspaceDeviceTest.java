@@ -1,6 +1,8 @@
 package com.pocketroar.wired;
 
+import android.Manifest;
 import android.app.Instrumentation;
+import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.view.SurfaceView;
 import android.view.View;
@@ -38,6 +40,28 @@ public final class StudioWorkspaceDeviceTest {
                 // Inspecting the local summary never arms the camera or publisher.
                 assertEquals("STANDBY", badge.getText().toString());
                 assertFalse(findAction(content, "Go live").isEnabled());
+            });
+        } finally {
+            inst.runOnMainSync(activity::finish);
+        }
+    }
+
+    @Test public void unrequestedPermissionResultDoesNotOpenAStudioSource() {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
+            MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                activity.onRequestPermissionsResult(1024,
+                    new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO},
+                    new int[]{PackageManager.PERMISSION_GRANTED, PackageManager.PERMISSION_GRANTED});
+                TextView badge = activity.findViewById(R.id.monitor_state);
+                assertEquals("STANDBY", badge.getText().toString());
+                ViewGroup content = activity.findViewById(android.R.id.content);
+                assertAction(content, "Connect source", true, activity);
+                assertAction(content, "Go live", false, activity);
+                assertAction(content, "Stop", false, activity);
             });
         } finally {
             inst.runOnMainSync(activity::finish);
