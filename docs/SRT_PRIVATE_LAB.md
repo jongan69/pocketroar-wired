@@ -130,3 +130,31 @@ duration, test output and packet/decode results before describing this as proven
 [srt]: https://github.com/Haivision/srt
 [srtla]: https://github.com/BELABOX/srtla
 [ffmpeg]: https://ffmpeg.org/ffmpeg-protocols.html#srt
+
+## Verified initial private handset capture
+
+December 22, 2026: Moto G Play (2024) on private Wi-Fi, gated fixture
+commit `0fc5945`. The local receiver was official Haivision SRT 1.5.7 from the
+checksum-verified Homebrew bottle, extracted under a temporary directory;
+no system install. `srt-live-transmit` accepted the one connection, emitted
+raw MPEG-TS to stdout, and stopped after source disconnect.
+
+* Android opt-in test passed (13.057 s).
+* Received 353 H.264 video packets at 1280×720 and 478 stereo AAC packets
+  at 48 kHz. First video packet was marked keyframe and header trace showed
+  SPS (7), PPS (8) and IDR (5). All per-track presentation timestamps increased;
+  maximum video/audio gaps were 47/40 ms. Full decode had zero error output.
+* Initial video/audio presentation offset was about 84 ms. This is encoded
+  timestamp evidence, not a real acoustic sync or glass-to-glass latency test.
+* An earlier fixture without a stream ID failed before connection; one with
+  an ungated source admitted two nondecodable pre-IDR packets. Both are
+  resolved for this exact isolated synthetic test, not evidence of real UVC,
+  loss recovery, bonding or direct SRT support by Kick/TikTok.
+
+If the local FFmpeg has no SRT protocol, the verified open-source listener can
+be used directly with a private interface and a bounded runtime:
+```sh
+srt-live-transmit -a:no -t:30 "srt://${LAB_IP}:19000?mode=listener&latency=200" file://con > "$CAPTURE"
+```
+Always stop the listener and check the capture separately. No host firewall or
+network settings were changed for this run.
