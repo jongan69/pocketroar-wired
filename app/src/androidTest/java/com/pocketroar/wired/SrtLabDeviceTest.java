@@ -24,6 +24,7 @@ public final class SrtLabDeviceTest {
         String endpoint = SrtLabEndpoint.callerUrl(host);
         var connection = new CountDownLatch(1);
         var frame = new CountDownLatch(1);
+        var source = new GatedSrtPatternSource(frame::countDown);
         var failure = new AtomicReference<String>();
         var connected = new AtomicBoolean();
         var stream = new SrtStream(inst.getTargetContext(), new ConnectChecker() {
@@ -43,7 +44,7 @@ public final class SrtLabDeviceTest {
             @Override public void onAuthError() { failed("Unexpected listener authentication"); }
             @Override public void onAuthSuccess() {}
             @Override public void onNewBitrate(long ignored) {}
-        }, new PatternSource(frame::countDown), new SilenceAudioSource());
+        }, source, new SilenceAudioSource());
         try {
             stream.setVideoCodec(VideoCodec.H264);
             stream.setAudioCodec(AudioCodec.AAC);
@@ -54,8 +55,21 @@ public final class SrtLabDeviceTest {
             stream.startStream(endpoint);
             assertTrue("No connection callback in 12 s", connection.await(12, TimeUnit.SECONDS));
             assertNull(failure.get(), failure.get());
-            assertTrue("No synthetic frame in 5 s", frame.await(5, TimeUnit.SECONDS));
+            // Success precedes SrtSender.start() in 2.8.2. A written audio frame proves
+            // its send loop is active before the video encoder sees its first input.
+            long senderDeadline = SystemClock.uptimeMillis() + 3_000;
+            while (stream.getStreamClient().getSentAudioFrames() == 0
+                    && failure.get() == null && SystemClock.uptimeMillis() < senderDeadline) {
+                SystemClock.sleep(20);
+            }
+            assertNull(failure.get(), failure.get());
+            assertTrue("No silent audio written after handshake",
+                    stream.getStreamClient().getSentAudioFrames() > 0);
+            assertEquals("Video was sent before synthetic frames were admitted",
+                    0L, stream.getStreamClient().getSentVideoFrames());
             stream.requestKeyframe();
+            source.admitFrames();
+            assertTrue("No synthetic frame in 5 s", frame.await(5, TimeUnit.SECONDS));
             SystemClock.sleep(12_000);
             assertTrue("Unexpected local streaming shutdown", stream.isStreaming());
             assertNull(failure.get(), failure.get());

@@ -62,7 +62,9 @@ adb shell am instrument -w \
 ```
 
 An Android test pass confirms callback success, a painted frame, and a caller
-that stayed connected for the smoke window. No lab host argument skips the test
+that stayed connected for the smoke window. The caller observes a sent silent
+audio frame before requesting an IDR and admitting any synthetic video. This
+ensures the sender has started, but the capture must still prove clean startup. No lab host argument skips the test
 so default device suites cannot accidentally publish. Failure output reports
 whether the SRT handshake had completed, plus a bounded diagnostic category;
 it does not print the raw callback message or the endpoint.
@@ -84,7 +86,7 @@ and note any startup offset (this spike sets no production threshold).
 
 ```sh
 ffprobe -v error -show_streams -show_packets \
-  -show_entries stream=index,codec_type,codec_name,width,height,sample_rate,channels:packet=stream_index,dts,pts_time \
+  -show_entries stream=index,codec_type,codec_name,width,height,sample_rate,channels:packet=stream_index,dts,pts_time,flags \
   -of json "$CAPTURE" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -96,6 +98,8 @@ assert (a["codec_name"], a["sample_rate"], a["channels"]) == ("aac", "48000", 2)
 for label, stream in streams.items():
     p = [p for p in d["packets"] if p["stream_index"] == stream["index"]]
     assert len(p) > 200, (label, len(p))
+    if label == "video":
+        assert "K" in p[0]["flags"], "First video packet is not a keyframe"
     dts = [int(packet["dts"]) for packet in p]
     assert all(y > x for x, y in zip(dts, dts[1:])), label
     print(label, "packets:", len(p), "first presentation timestamp:", p[0]["pts_time"])
@@ -103,6 +107,18 @@ for label, stream in streams.items():
 ffmpeg -hide_banner -loglevel error -xerror -i "$CAPTURE" \
   -map 0:v:0 -map 0:a:0 -f null -
 ffplay -autoexit "$CAPTURE"
+```
+
+When qualifying first-frame interop, also inspect the first packet's H.264 NAL
+types with FFmpeg's `trace_headers` bitstream filter. Inside the first **Packet**
+block (not the earlier container extradata block), verify SPS (7), PPS (8) and
+IDR (5). Save the raw listener output if possible, since remuxing can conceal
+startup problems:
+
+```sh
+ffmpeg -hide_banner -loglevel info -i "$CAPTURE" -map 0:v:0 \
+  -frames:v 1 -c:v copy -bsf:v trace_headers -f null - 2>&1 |
+  grep -E 'Extradata|Packet:|nal_unit_type'
 ```
 
 The FFprobe test measures the *remuxed capture* and cannot prove loss absence on
