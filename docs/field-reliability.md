@@ -22,3 +22,37 @@ Use the debug lab with a private Wi-Fi receiver or adb reverse. Start at the sam
 | P2 | Direct cable/hub combinations, near-empty battery, multiple cameras/capture cards | Record what really enumerates and sustains capture; treat USB link, camera battery, driver quirks and input resolution as separate constraints. No destructive experiments. |
 
 Bench evidence should name the exact build/conditions. A faster isolated operation cannot establish an end-to-end speedup; compare visually equivalent received video and identical capture/bitrate conditions.
+
+## Reproducible private variable-link endurance (experimental ABR)
+
+Use a private LAN receiver, synthetic moving scene, muted audio, a 720p30 preset
+and the debug-only adaptive option. No public provider or root networking
+changes. Pass a sequence of relay phases as `--phase seconds:kbps`; zero
+means the relay temporarily stops consuming/forwarding the uplink. Run
+`LabQuickstartDeviceTest#adaptiveVariableLinkEndurance` against this schedule:
+
+```sh
+python3 tools/private_rtmp_shaper.py --bind PRIVATE_LAN_IP \
+  --phase 15:8000 --phase 25:1300 --phase 35:8000 --phase 2:0 \
+  --phase 30:1300 --phase 20:8000 --phase 35:1300
+```
+
+The relay forwards only to the local receiver; after 162 seconds its default
+8 Mb/s phase resumes. Use a fresh receiver capture and exactly 210 LAB_ABR
+samples; run `tools/summarize_private_bench.py` and decode the complete file
+with FFmpeg. Separately run `#privateIngestDisconnectStops` with
+`--disconnect-after 12` and a fresh receiver. This must stop without silently
+restarting; it is not a test of provider-specific automatic reconnect.
+
+Measured on Moto G Play (2024) over Wi-Fi, December 22, 2026, candidate
+cac376f plus this test harness: one publisher for 210.779 seconds; 4,423 video
+packets sent, zero encoded video/audio sender drops, 706,427-byte peak backlog,
+zero ending backlog, 5 fps minimum cap, 30 fps ending cap, 3.5 Mbps ending
+requested video bitrate. Receiver: 4,422 H.264 and 9,928 AAC packets, no
+non-increasing PTS/DTS, maximum video/audio PTS gap 762/27 ms, full decode
+passed. Seven 30-second thermal samples reported Android thermal status NONE.
+Separate receiver disconnect stopped within the test deadline and remained
+stopped for eight seconds. The deliberate raw-frame throttle is not zero
+source-frame drops. TCP buffering, synthetic muted audio, and short run limit
+the conclusion: physical camera, audible sync, thermal endurance, battery and
+actual cellular handoff still require qualification.

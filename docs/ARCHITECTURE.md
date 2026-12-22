@@ -22,3 +22,14 @@ Preset targets: 2.5 / 3.5 / 4.5 Mbps, 720p30 only. The handset selected its hard
 ## Kick account connection and chat
 
 Kick provides an official [stream-key scope](https://github.com/KickEngineering/KickDevDocs/blob/main/scopes/scopes.md), [app setup](https://github.com/KickEngineering/KickDevDocs/blob/main/getting-started/kick-apps-setup.md) and [webhooks](https://github.com/KickEngineering/KickDevDocs/blob/main/events/introduction.md). Review the existing PocketRoar control plane before building another. A secure deployment needs the approved app registration, an HTTPS OAuth callback, and a server-held secret if required by Kick's exchange. Never embed a confidential client secret in an APK. Scope only what is necessary; no passwords, public chat scraping, or credentials in diagnostics. Chat is a bounded, off-video view populated by a verified webhook relay only if granted. No chat/overlay loop should touch the encoder path.
+
+## Network and reliability research backlog
+
+Prioritize measured improvements rather than speculative pipeline complexity:
+
+1. **Queue-aware bitrate (current private experiment):** use RootEncoder's byte-accurate sender-report callback and bounded encoder updates; validate with a shaped local link, not low-motion wire bitrate. A growing queue is a latency risk even before its frame capacity is exhausted. Reserve AAC budget and do not drop arbitrary encoded reference frames.
+2. **Camera continuity:** use clocked slate frames with the existing encoder/audio/ingest lifecycle. Hold the slate until the next source provides a current frame, guard stale callbacks by source generation, and request a new keyframe once the replacement feeds actual video. Physical hub swaps remain a release gate.
+3. **Network interruption:** investigate a session-scoped reconnect policy with jittered, bounded backoff and a persistent Stop action. Never restart a stopped or ended public session implicitly. Separate network loss from camera loss so receiver state stays predictable.
+4. **Battery and thermals:** measure screen-on/off, sustained encode and queue drops at identical settings before proposing foreground services, wake locks or adaptive frame rates. Keep wake locks session-scoped if supported; avoid a second media encoder or continuous CPU frame copies. The separately gated native UVC optimization needs physical A/B evidence.
+
+See the actual [LifeStreamer RTMP regulator](https://github.com/dimadesu/LifeStreamer/blob/main/app/src/main/java/com/dimadesu/lifestreamer/bitrate/RtmpSendDurationBitrateRegulator.kt), [KrinikCam RTMP session](https://github.com/MikalaiKryvusha/KrinikCam/blob/main/feature/streaming/src/main/kotlin/com/kriniks/kcam/feature/streaming/rtmp/RtmpStreamer.kt) and [KrinikCam compositor](https://github.com/MikalaiKryvusha/KrinikCam/blob/main/feature/streaming/src/main/kotlin/com/kriniks/kcam/feature/streaming/gl/CompositorVideoSource.kt) for architectural evidence, not copied implementations.
