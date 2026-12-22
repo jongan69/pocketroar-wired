@@ -10,6 +10,6 @@
 | Robustness | Cable pull, denied USB, reconnect, permission detach, lost uplink, 30/90 min thermals and A/V sync | Not yet verified |
 | Creator controls | Preset truth, static overlay bounds, one deliberate go-live, packet warnings; OAuth and rolling chat separate | Partial |
 | Supply chain | Pin actions and dependency hashes; review all native dependencies and their notices/source obligations, secret scan; no environment data/signing secrets | Native license texts and corresponding source documented; binary-release audit pending |
-| Publication | Review clean history, no secret/capture assets, owner approves the exact public release after functional Kick | Owner requested public-source publication; history exposure review pending |
+| Publication | Review clean history, no secret/capture assets, owner approves the exact public release after functional Kick | Owner approved existing history; anonymous public source access verified |
 
 Source availability is not a production release or a qualified public APK. Do not ship a release binary until the remaining verification and license gates close. Do not claim Moto cellular verification: this handset has no service.
