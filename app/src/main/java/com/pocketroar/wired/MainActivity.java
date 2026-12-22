@@ -35,7 +35,7 @@ import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
 import static com.pocketroar.wired.StudioColors.*;
 
 public final class MainActivity extends Activity {
-    private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
+    private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, RECONNECTING, STOPPED }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private State state = State.IDLE;
     private int generation = 0;
@@ -63,7 +63,11 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality;
-    private CheckBox pattern, adaptive;
+    private CheckBox pattern, adaptive, reconnect;
+    private LabReconnect labReconnect;
+    private boolean foreground;
+    private int mediaEpoch;
+    private Runnable retryDue, retryDeadline;
     private AdaptiveVideoBitrate controller;
     private AdaptiveFramePressure framePressure;
     private int requestedFps;
@@ -255,7 +259,26 @@ public final class MainActivity extends Activity {
         pattern.setTextColor(TEXT);
         pattern.setMinimumHeight(dp(48));
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        pattern.setOnCheckedChangeListener((view, checked) -> controls());
         options.addView(pattern);
+        reconnect = new CheckBox(this);
+        reconnect.setText("Reconnect after uplink loss (muted synthetic lab only)");
+        reconnect.setTextSize(13);
+        reconnect.setTextColor(TEXT);
+        reconnect.setMinimumHeight(dp(48));
+        reconnect.setVisibility(View.GONE);
+        reconnect.setOnCheckedChangeListener((view, checked) -> {
+            if (!checked && labReconnect != null) {
+                if (state == State.RECONNECTING || labReconnect.recovering()) {
+                    reset("Private reconnect canceled. Stream stopped.");
+                    return;
+                }
+                clearReconnect();
+                if (engine != null) engine.getStreamClient().setReTries(0);
+            }
+            controls();
+        });
+        options.addView(reconnect);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
@@ -444,6 +467,7 @@ public final class MainActivity extends Activity {
             case PREVIEW -> studio.pill(monitorBadge, "PREPARING", AMBER, AMBER_SHADE);
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
+            case RECONNECTING -> studio.pill(monitorBadge, "RECONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
                 if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
                 else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
@@ -452,7 +476,7 @@ public final class MainActivity extends Activity {
         }
     }
     private boolean canEditDestination() {
-        return state != State.CONNECTING && state != State.PUBLISHING;
+        return state != State.CONNECTING && state != State.PUBLISHING && state != State.RECONNECTING;
     }
     private void updatePreviewStats() {
         stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
@@ -479,6 +503,9 @@ public final class MainActivity extends Activity {
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
+        boolean reconnectVisible = labAvailable && mode() == StreamPolicy.Mode.LAB && pattern.isChecked();
+        reconnect.setVisibility(reconnectVisible ? View.VISIBLE : View.GONE);
+        reconnect.setEnabled(reconnectVisible && (idle || state == State.READY || labReconnect != null));
         server.setEnabled(editable);
         key.setEnabled(editable);
     }
@@ -576,7 +603,14 @@ public final class MainActivity extends Activity {
         try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
         final int g = generation;
-        if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
+        if (m == StreamPolicy.Mode.LAB) {
+            if (activeSynthetic && reconnect.isChecked() && !path.startsWith("rtmp://")) {
+                put("Synthetic reconnect needs private RTMP. Turn reconnect off to use RTMPS.");
+                return;
+            }
+            launch(g, path);
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
             .setNegativeButton("Cancel", null)
@@ -602,6 +636,16 @@ public final class MainActivity extends Activity {
         controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         framePressure = controller == null ? null : new AdaptiveFramePressure();
+        labReconnect = LabReconnect.create(labAvailable, mode(), activeSynthetic,
+            reconnect.isChecked() && engine.getVideoSource() instanceof PatternSource
+                && engine.getAudioSource() instanceof MicrophoneSource mic && mic.isMuted(), path);
+        if (labReconnect != null) {
+            if (!canReconnect(g, labReconnect)) {
+                reset("Private reconnect is not authorized in this session.");
+                return;
+            }
+            engine.getStreamClient().setReTries(LabReconnect.MAX_ATTEMPTS);
+        }
         put("Connecting. Not live yet.");
         controls();
         try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
@@ -612,11 +656,30 @@ public final class MainActivity extends Activity {
 
     private ConnectChecker checker(int g) {
         return new ConnectChecker() {
-            @Override public void onConnectionStarted(String ignored) {}
+            @Override public void onConnectionStarted(String endpoint) {
+                ui.post(() -> {
+                    LabReconnect lease = labReconnect;
+                    if (g != generation || lease == null) return;
+                    if (!canReconnect(g, lease)
+                        || !lease.transportStarted(endpoint, android.os.SystemClock.elapsedRealtime()))
+                        reset("Private reconnect authorization changed. Stream stopped.");
+                });
+            }
             @Override public void onConnectionSuccess() {
                 ui.post(() -> {
-                    if (g != generation || state != State.CONNECTING) return;
+                    if (g != generation || (state != State.CONNECTING && state != State.RECONNECTING)) return;
+                    LabReconnect lease = labReconnect;
+                    boolean retried = state == State.RECONNECTING;
+                    if (lease != null && (!canReconnect(g, lease)
+                        || !lease.accepted(android.os.SystemClock.elapsedRealtime()))) {
+                        reset("Private ingest acknowledgement was out of sequence. Stream stopped.");
+                        return;
+                    }
+                    // The pinned sender resets all packet counters during transport teardown.
+                    // A confirmed replacement transport starts from zero inside this same summary.
+                    if (retried && sessionDiagnostics != null) sessionDiagnostics.transportRestarted();
                     state = State.PUBLISHING;
+                    everSent = false;
                     // The encoder may have started before RTMP publish acceptance. Ask for
                     // a fresh IDR now instead of waiting for the next two-second GOP.
                     try { engine.requestKeyframe(); } catch (RuntimeException ignored) {
@@ -625,17 +688,19 @@ public final class MainActivity extends Activity {
                     }
                     lastVideoPackets = 0;
                     lastVideoAt = android.os.SystemClock.elapsedRealtime();
-                    put("Ingest connected. Waiting for video packets.");
+                    put(retried ? "Private ingest reconnected. Waiting for new video packets."
+                        : "Ingest connected. Waiting for video packets.");
                     controls();
-                    readMetrics(g);
+                    readMetrics(g, ++mediaEpoch);
                 });
             }
-            @Override public void onConnectionFailed(String ignored) {
-                ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
+            @Override public void onConnectionFailed(String reason) {
+                ui.post(() -> handleIngestFailure(g, reason));
             }
             @Override public void onNewBitrate(long bitrate) {
                 ui.post(() -> {
-                    if (g != generation) return;
+                    if (g != generation || state == State.RECONNECTING
+                            || (labReconnect != null && labReconnect.recovering() && !everSent)) return;
                     reportedBitrate = bitrate;
                     if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
                 });
@@ -644,8 +709,9 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (g != generation || state != State.PUBLISHING || engine == null) return;
                     queueBytes = report.getQueueBytesOut();
-                    if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
-                    if (controller == null) return;
+                    boolean awaitingReconnectMedia = labReconnect != null && labReconnect.recovering() && !everSent;
+                    if (!awaitingReconnectMedia && sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
+                    if (controller == null || awaitingReconnectMedia) return;
                     int next = controller.update(report);
                     try {
                         // The codec method has no positive acknowledgement; report this as a requested target.
@@ -680,8 +746,8 @@ public final class MainActivity extends Activity {
         };
     }
 
-    private void readMetrics(int g) {
-        if (g != generation || state != State.PUBLISHING || engine == null) return;
+    private void readMetrics(int g, int epoch) {
+        if (g != generation || epoch != mediaEpoch || state != State.PUBLISHING || engine == null) return;
         var client = engine.getStreamClient();
         long sent = client.getSentVideoFrames();
         long dropped = client.getDroppedVideoFrames();
@@ -691,6 +757,14 @@ public final class MainActivity extends Activity {
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
         if (sent > 0 && !everSent) {
+            if (labReconnect != null) {
+                if (!labReconnect.mediaSent(now)) {
+                    reset("Private reconnect expired before fresh video. Stream stopped.");
+                    return;
+                }
+                if (retryDeadline != null) ui.removeCallbacks(retryDeadline);
+                retryDeadline = null;
+            }
             everSent = true;
             renderMonitorBadge();
             put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
@@ -699,11 +773,90 @@ public final class MainActivity extends Activity {
             + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
             + " kb/s  ·  Queue: " + (queueBytes / 1024) + " KiB  ·  FPS cap: " + requestedFps);
         stats.setContentDescription(stats.getText());
-        ui.postDelayed(() -> readMetrics(g),1000);
+        ui.postDelayed(() -> readMetrics(g, epoch),1000);
     }
+    private boolean canReconnect(int g, LabReconnect lease) {
+        if (g != generation || labReconnect != lease || engine == null || !foreground
+                || isDestroyed() || isFinishing() || !labAvailable || mode() != StreamPolicy.Mode.LAB
+                || !preview.getHolder().getSurface().isValid() || missingPermission()
+                || !reconnect.isChecked() || !activeSynthetic
+                || !(engine.getVideoSource() instanceof PatternSource)
+                || !(engine.getAudioSource() instanceof MicrophoneSource mic) || !mic.isMuted()) return false;
+        try {
+            return lease.matches(StreamPolicy.endpoint(StreamPolicy.Mode.LAB,
+                server.getText().toString(), key.getText().toString(), labAvailable));
+        } catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    private void handleIngestFailure(int g, String reason) {
+        if (g != generation || engine == null) return;
+        LabReconnect lease = labReconnect;
+        if (lease == null || !canReconnect(g, lease)) {
+            reset("Ingest connection failed or dropped. No automatic restart.");
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        switch (lease.failed(reason, now)) {
+            case IGNORE -> { return; }
+            case STOP -> { reset("Private ingest connection failed. No further reconnect."); return; }
+            case WAIT -> { }
+        }
+        LabReconnect.Plan plan = lease.plan();
+        sampleLastTransport(); // Capture the current epoch before the retry resets SDK counters.
+        state = State.RECONNECTING;
+        ++mediaEpoch;
+        reportedBitrate = queueBytes = 0;
+        stats.setText("");
+        stats.setContentDescription(null);
+        put("Private link lost. Retry " + plan.attempt() + " of " + LabReconnect.MAX_ATTEMPTS + " pending.");
+        controls();
+        if (retryDeadline != null) ui.removeCallbacks(retryDeadline);
+        retryDeadline = () -> {
+            if (g == generation && labReconnect == lease && lease.expired(android.os.SystemClock.elapsedRealtime()))
+                reset("Private reconnect window expired. Stream stopped.");
+        };
+        ui.postDelayed(retryDeadline, Math.max(0, lease.expiresMs() - now));
+        retryDue = () -> {
+            retryDue = null;
+            if (g != generation || labReconnect != lease || state != State.RECONNECTING) return;
+            if (!canReconnect(g, lease) || !lease.begin(plan, android.os.SystemClock.elapsedRealtime())) {
+                reset("Private reconnect interrupted. Stream stopped.");
+                return;
+            }
+            try {
+                // Backoff belongs to the Activity, not to RootEncoder's delayed retry job.
+                // This retries only the RTMP transport. It does not call startStream again.
+                if (!engine.getStreamClient().reTry(0, reason, lease.endpoint()))
+                    reset("Private ingest rejected the retry. Stream stopped.");
+            } catch (RuntimeException ignored) { reset("Private ingest could not reconnect. Stream stopped."); }
+        };
+        ui.postDelayed(retryDue, Math.max(0, plan.dueMs() - now));
+    }
+
+    private void clearReconnect() {
+        if (retryDue != null) ui.removeCallbacks(retryDue);
+        if (retryDeadline != null) ui.removeCallbacks(retryDeadline);
+        retryDue = retryDeadline = null;
+        if (labReconnect != null) labReconnect.close();
+        labReconnect = null;
+    }
+
+    private void sampleLastTransport() {
+        // During backoff or the connect handshake the native counters may already be reset.
+        if (engine == null || state != State.PUBLISHING || sessionDiagnostics == null) return;
+        var client = engine.getStreamClient();
+        sessionDiagnostics.packets(client.getSentVideoFrames(), client.getSentAudioFrames(),
+            client.getDroppedVideoFrames(), client.getDroppedAudioFrames());
+    }
+
     private void reset(String message) {
         ++generation; // Late callbacks cannot revive a previous stream.
-        if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
+        ++mediaEpoch;
+        if (sessionDiagnostics != null) {
+            sampleLastTransport();
+            sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
+        }
+        clearReconnect();
         RtmpStream old = engine;
         engine = null;
         controller = null;
@@ -773,7 +926,19 @@ public final class MainActivity extends Activity {
         pollDeviceStatus.run();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        foreground = true;
+    }
+
+    @Override protected void onPause() {
+        foreground = false;
+        if (labReconnect != null) reset("Private lab left the foreground. Stream stopped.");
+        super.onPause();
+    }
+
     @Override protected void onStop() {
+        foreground = false;
         ui.removeCallbacks(pollDeviceStatus);
         pendingLabStart = false;
         if (engine != null) reset("App left the foreground. Stream stopped.");

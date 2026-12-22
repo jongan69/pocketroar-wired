@@ -17,6 +17,8 @@ final class SessionDiagnostics {
             known = true;
         }
 
+        void restartAtZero() { previous = 0; }
+
         String label() { return known ? Long.toString(sum) : "—"; }
     }
 
@@ -51,6 +53,15 @@ final class SessionDiagnostics {
         this.audio.observe(audio);
         this.videoDropped.observe(videoDropped);
         this.audioDropped.observe(audioDropped);
+    }
+
+    /** Starts a new confirmed sender-counter epoch without clearing samples or restarting elapsed time. */
+    void transportRestarted() {
+        if (stop >= 0) return;
+        video.restartAtZero();
+        audio.restartAtZero();
+        videoDropped.restartAtZero();
+        audioDropped.restartAtZero();
     }
 
     void throughput(long bps) {

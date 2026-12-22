@@ -32,6 +32,27 @@ public class SessionDiagnosticsTest {
         assertTrue(s.describe(0).contains("140 sent / 4 dropped"));
     }
 
+    @Test public void explicitTransportBoundaryCountsEvenWhenNewPacketsExceedThePreviousSample() {
+        var s = new SessionDiagnostics(1_000, 3_500_000, 30);
+        s.packets(20, 31, 0, 2);
+        s.queue(8_192);
+        s.throughput(1_500_000);
+        s.transportRestarted();
+        s.transportRestarted(); // An epoch with no reported packets does not contribute.
+        assertTrue(s.describe(5_000).contains("Video packets: 20 sent / 0 dropped"));
+        s.packets(28, 42, 0, 3);
+        s.packets(33, 47, 1, 4);
+        s.finish(7_000);
+        s.transportRestarted();
+        s.packets(64, 66, 5, 5);
+        String report = s.describe(25_000);
+        assertTrue(report.contains("Last attempt • 0:00:06"));
+        assertTrue(report.contains("Video packets: 53 sent / 1 dropped"));
+        assertTrue(report.contains("Audio packets: 78 sent / 6 dropped"));
+        assertTrue(report.contains("Peak queue: 8 KiB"));
+        assertTrue(report.contains("1500 kb/s last / 1500 kb/s peak"));
+    }
+
     @Test public void rollingSummaryKeepsFixedStorageAndCountsManySamples() {
         var s = new SessionDiagnostics(0, 3000000, 30);
         for (int i = 1; i <= 100000; i++) {
