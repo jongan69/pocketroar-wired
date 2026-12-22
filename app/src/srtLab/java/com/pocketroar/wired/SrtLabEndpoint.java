@@ -21,7 +21,33 @@ final class SrtLabEndpoint {
         }
         if (!(a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31)
                 || (a == 192 && b == 168))) throw invalidHost();
-        return "srt://" + host + ":" + PORT;
+        // RootEncoder 2.8.2 requires a non-empty path or query stream ID before opening UDP.
+        return "srt://" + host + ":" + PORT + "?streamid=pocketroar-lab";
+    }
+
+    enum Failure {
+        INVALID_ENDPOINT, PEER_REJECTED_HANDSHAKE, TIMEOUT, NO_PEER_RESPONSE, SOCKET_UNREACHABLE,
+        IO_OR_HANDSHAKE_ERROR, PEER_SHUTDOWN, PEER_ERROR, SEND_ERROR, OTHER
+    }
+
+    // Return fixed labels only: third-party messages can contain arbitrary endpoint text.
+    static Failure classify(String reason) {
+        if (reason == null || reason.length() > 1024) return Failure.OTHER;
+        if (reason.startsWith("Endpoint malformed")) return Failure.INVALID_ENDPOINT;
+        if (reason.equals("No response from server")) return Failure.NO_PEER_RESPONSE;
+        if (reason.equals("Shutdown received from server")) return Failure.PEER_SHUTDOWN;
+        if (reason.startsWith("PeerError: ")) return Failure.PEER_ERROR;
+        if (reason.startsWith("Error send packet")) return Failure.SEND_ERROR;
+        if (reason.startsWith("Error configure stream, ")) {
+            var details = reason.substring("Error configure stream, ".length())
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (details.startsWith("reject")) return Failure.PEER_REJECTED_HANDSHAKE;
+            if (details.contains("timeout") || details.contains("timed out")) return Failure.TIMEOUT;
+            if (details.contains("unreachable") || details.contains("refused"))
+                return Failure.SOCKET_UNREACHABLE;
+            return Failure.IO_OR_HANDSHAKE_ERROR;
+        }
+        return Failure.OTHER;
     }
 
     private static IllegalArgumentException invalidHost() {

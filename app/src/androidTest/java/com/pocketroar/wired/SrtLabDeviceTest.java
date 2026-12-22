@@ -9,6 +9,7 @@ import com.pedro.encoder.input.sources.audio.SilenceAudioSource;
 import com.pedro.library.srt.SrtStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -24,14 +25,20 @@ public final class SrtLabDeviceTest {
         var connection = new CountDownLatch(1);
         var frame = new CountDownLatch(1);
         var failure = new AtomicReference<String>();
+        var connected = new AtomicBoolean();
         var stream = new SrtStream(inst.getTargetContext(), new ConnectChecker() {
             private void failed(String event) {
-                failure.compareAndSet(null, event);
+                failure.compareAndSet(null, (connected.get() ? "After SRT handshake: " : "Before SRT handshake: ") + event);
                 connection.countDown();
             }
             @Override public void onConnectionStarted(String ignored) {}
-            @Override public void onConnectionSuccess() { connection.countDown(); }
-            @Override public void onConnectionFailed(String ignored) { failed("Connection failed"); }
+            @Override public void onConnectionSuccess() {
+                connected.set(true);
+                connection.countDown();
+            }
+            @Override public void onConnectionFailed(String reason) {
+                failed(SrtLabEndpoint.classify(reason).name());
+            }
             @Override public void onDisconnect() { failed("Disconnected"); }
             @Override public void onAuthError() { failed("Unexpected listener authentication"); }
             @Override public void onAuthSuccess() {}

@@ -7,8 +7,23 @@ public final class SrtLabEndpointTest {
     @Test public void acceptsPrivateAndLoopbackIpsAtFixedPort() {
         for (String host : new String[]{"10.1.2.3", "172.16.0.1", "172.31.255.254",
                 "192.168.0.4", "127.0.0.1"}) {
-            assertEquals("srt://" + host + ":19000", SrtLabEndpoint.callerUrl(host));
+            assertEquals("srt://" + host + ":19000?streamid=pocketroar-lab", SrtLabEndpoint.callerUrl(host));
         }
+    }
+
+    @Test public void classifiesOnlyKnownLabelsWithoutEchoingPeerDetails() {
+        assertEquals(SrtLabEndpoint.Failure.INVALID_ENDPOINT,
+                SrtLabEndpoint.classify("Endpoint malformed, should be: srt://ip:port/streamid"));
+        assertEquals(SrtLabEndpoint.Failure.TIMEOUT,
+                SrtLabEndpoint.classify("Error configure stream, Read timed out"));
+        assertEquals(SrtLabEndpoint.Failure.SOCKET_UNREACHABLE,
+                SrtLabEndpoint.classify("Error configure stream, Port unreachable"));
+        assertEquals(SrtLabEndpoint.Failure.PEER_REJECTED_HANDSHAKE,
+                SrtLabEndpoint.classify("Error configure stream, REJECT_ROGUE"));
+        assertEquals(SrtLabEndpoint.Failure.IO_OR_HANDSHAKE_ERROR,
+                SrtLabEndpoint.classify("Error configure stream, private callback detail"));
+        assertEquals(SrtLabEndpoint.Failure.OTHER, SrtLabEndpoint.classify("other private detail"));
+        assertEquals(SrtLabEndpoint.Failure.OTHER, SrtLabEndpoint.classify("x".repeat(1025)));
     }
 
     @Test public void rejectsPublicAliasesAndSrtOverrides() {

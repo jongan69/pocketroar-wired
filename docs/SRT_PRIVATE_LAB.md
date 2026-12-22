@@ -20,7 +20,10 @@ Use a dedicated lab LAN, configure the Mac firewall to allow UDP 19000 only
 from the phone on that LAN, and give the Mac and Android device addresses on the
 same network. Set `LAB_IP` to the Mac's literal RFC1918 Wi-Fi IPv4 address before
 the commands below. The instrumentation input accepts only an IPv4 RFC1918 or
-loopback literal and always uses port 19000. Loopback means *the phone itself*,
+loopback literal and always uses port 19000. The caller supplies the fixed, non-secret
+stream ID `pocketroar-lab`: the pinned library rejects an empty path or missing
+stream ID before opening UDP. The plain listener needs no matching ID rule.
+Loopback means *the phone itself*,
 not the Mac. Do not use `adb reverse` for this test: the transport is UDP.
 
 Build the debug APK and test APK with `:app:assembleDebug
@@ -60,7 +63,16 @@ adb shell am instrument -w \
 
 An Android test pass confirms callback success, a painted frame, and a caller
 that stayed connected for the smoke window. No lab host argument skips the test
-so default device suites cannot accidentally publish.
+so default device suites cannot accidentally publish. Failure output reports
+whether the SRT handshake had completed, plus a bounded diagnostic category;
+it does not print the raw callback message or the endpoint.
+
+With Haivision's `srt-live-transmit` on the receiver, this is an alternative to
+FFmpeg's listener (`latency` is milliseconds in this tool):
+
+```sh
+srt-live-transmit -a:no -t:30 "srt://${LAB_IP}:19000?mode=listener&latency=200" file://con >"$CAPTURE"
+```
 
 ## Check the capture separately
 
