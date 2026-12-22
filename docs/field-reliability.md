@@ -56,3 +56,7 @@ stopped for eight seconds. The deliberate raw-frame throttle is not zero
 source-frame drops. TCP buffering, synthetic muted audio, and short run limit
 the conclusion: physical camera, audible sync, thermal endurance, battery and
 actual cellular handoff still require qualification.
+
+### Stuck/reopened UVC preview in the private continuity candidate
+
+The stable compositor retains its encoder and sends its slate while a USB candidate opens. If the pinned UVC helper reports code 1 (unclassified camera open failure) or code 2 (busy), the candidate is retired and its input texture and permission-stage callbacks are invalidated before the existing bounded poll can try again. It never retries a native helper on the same compositor input queue. A no-frame deadline also retires its own queue. Tests exercise a failed empty candidate followed by a fresh replacement on the same private publisher; the fixture still requires an opted-in private receiver and was not run for this change. Physical USB disconnect, a stable phone-sourced network link, and chosen camera swap still need separate qualification. Slate audio remains muted; only explicit Resume mic after a camera image returns can re-enable it.
