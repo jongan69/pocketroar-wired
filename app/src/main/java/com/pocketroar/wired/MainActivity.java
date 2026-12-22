@@ -208,6 +208,17 @@ public final class MainActivity extends Activity {
         quickLab.setVisibility(View.GONE);
         addSpaced(options, quickLab, 6);
         quickLab.setOnClickListener(v -> quickStartLab());
+        if (BuildConfig.WIRED_SRT_DEBUG && labAvailable) {
+            Button srtLab = button("Private SRT · synthetic only");
+            addSpaced(options, srtLab, 6);
+            srtLab.setOnClickListener(v -> {
+                if (engine != null || pendingStart || pendingLabStart) {
+                    put("Stop the current source before opening the private SRT lab.");
+                    return;
+                }
+                startActivity(new Intent().setClassName(this, getPackageName() + ".SrtLabActivity"));
+            });
+        }
         saveDestination.setOnClickListener(v -> {
             if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
             try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
