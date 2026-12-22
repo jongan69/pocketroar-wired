@@ -23,7 +23,10 @@ public final class LabQuickstartDeviceTest {
     @Test public void fixedConstrainedHighMotion() { runQuickstart(false,1); }
     @Test public void adaptiveConstrainedMovingScene() { runQuickstart(true,2); }
     @Test public void fixedConstrainedMovingScene() { runQuickstart(false,2); }
-    private void runQuickstart(boolean useAdaptive,int fixture) {
+    @Test public void adaptiveVariableLinkEndurance() { runQuickstart(true,2,210,false); }
+    @Test public void privateIngestDisconnectStops() { runQuickstart(true,2,0,true); }
+    private void runQuickstart(boolean useAdaptive,int fixture) { runQuickstart(useAdaptive,fixture,66,false); }
+    private void runQuickstart(boolean useAdaptive,int fixture,int duration,boolean outage) {
         boolean stress=fixture!=0;
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
@@ -66,9 +69,25 @@ public final class LabQuickstartDeviceTest {
                     session[0]=engine;
                     engine.changeVideoSource(new StressPatternSource(fixture==2));
                 });
+                if(outage) {
+                    long timeout=SystemClock.elapsedRealtime()+35_000;
+                    boolean[] stopped={false};
+                    while(SystemClock.elapsedRealtime()<timeout&&!stopped[0]){
+                        SystemClock.sleep(500);
+                        inst.runOnMainSync(()->stopped[0]=field(a,"engine")==null && field(a,"state").toString().equals("STOPPED"));
+                    }
+                    assertTrue("Ingest failure must stop without reconnect",stopped[0]);
+                    SystemClock.sleep(8000);
+                    inst.runOnMainSync(()->{
+                        assertNull(field(a,"engine"));
+                        assertEquals("STOPPED",field(a,"state").toString());
+                    });
+                    return;
+                }
                 long started=SystemClock.elapsedRealtime();int[] min={Integer.MAX_VALUE};int[] samples={0};
-                for(int i=0;i<66;i++) {
+                for(int i=0;i<duration;i++) {
                     SystemClock.sleep(1000);
+                    final int sample=i;
                     inst.runOnMainSync(()->{
                         RtmpStream engine=(RtmpStream)field(a,"engine");
                         assertSame("No restart or replacement during benchmark",session[0],engine);
@@ -77,10 +96,14 @@ public final class LabQuickstartDeviceTest {
                         int target=(int)field(a,"requestedBitrate");long queue=(long)field(a,"queueBytes");
                         min[0]=Math.min(min[0],target);samples[0]++;
                         var c=engine.getStreamClient();
+                        if(sample%30==0 && android.os.Build.VERSION.SDK_INT>=29) {
+                            android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
+                            System.out.println("LAB_THERMAL,"+sample+","+pm.getCurrentThermalStatus());
+                        }
                         System.out.println("LAB_ABR,"+(SystemClock.elapsedRealtime()-started)+","+target+","+queue+","+c.getSentVideoFrames()+","+c.getDroppedVideoFrames()+","+c.getDroppedAudioFrames()+","+field(a,"requestedFps"));
                     });
                 }
-                assertEquals("All 66 one-second samples came from the same active publisher",66,samples[0]);
+                assertEquals("All one-second samples came from the same active publisher",duration,samples[0]);
                 if(useAdaptive)assertTrue("Constrained high-motion queue lowers target; scene adapts only if queue builds",(fixture==2 || min[0]<3_500_000) && min[0]>=AdaptiveVideoBitrate.MIN_VIDEO_BPS);
                 else assertEquals(3_500_000,min[0]);
             } else SystemClock.sleep(useAdaptive ? 6000 : 1200);
