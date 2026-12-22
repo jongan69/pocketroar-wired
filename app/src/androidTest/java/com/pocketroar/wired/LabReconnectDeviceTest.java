@@ -82,9 +82,14 @@ public final class LabReconnectDeviceTest {
                 await("first receiver video", () -> onMain(inst, () -> sending(a)), 18_000);
                 RtmpStream[] engine = new RtmpStream[1];
                 VideoSource[] source = new VideoSource[1];
+                SessionDiagnostics[] diagnostics = new SessionDiagnostics[1];
+                long[] videoBefore = new long[1];
                 inst.runOnMainSync(() -> {
                     engine[0] = (RtmpStream) field(a, "engine");
                     source[0] = engine[0].getVideoSource();
+                    diagnostics[0] = (SessionDiagnostics) field(a, "sessionDiagnostics");
+                    videoBefore[0] = videoPackets(diagnostics[0]);
+                    assertTrue(videoBefore[0] > 0);
                     assertTrue(source[0] instanceof PatternSource);
                     assertTrue(((MicrophoneSource) engine[0].getAudioSource()).isMuted());
                 });
@@ -98,6 +103,8 @@ public final class LabReconnectDeviceTest {
                         if (ending == Ending.STOP) button(a, "Stop").performClick();
                         else checkbox(a, "Reconnect after uplink loss").setChecked(false);
                         assertNull(field(a, "engine"));
+                        assertSame(diagnostics[0], field(a, "sessionDiagnostics"));
+                        assertTrue(diagnostics[0].describe(SystemClock.elapsedRealtime()).startsWith("Last attempt"));
                     });
                     SystemClock.sleep(4_500);
                     assertEquals("No socket after cancellation", 1, relay.accepted.get());
@@ -110,6 +117,8 @@ public final class LabReconnectDeviceTest {
                 inst.runOnMainSync(() -> {
                     assertSame(engine[0], field(a, "engine"));
                     assertSame(source[0], engine[0].getVideoSource());
+                    assertSame(diagnostics[0], field(a, "sessionDiagnostics"));
+                    assertTrue("One summary preserves old and resumed video packets", videoPackets(diagnostics[0]) > videoBefore[0]);
                     assertTrue(((MicrophoneSource) engine[0].getAudioSource()).isMuted());
                     button(a, "Stop").performClick();
                     assertNull(field(a, "engine"));
@@ -120,6 +129,13 @@ public final class LabReconnectDeviceTest {
                 inst.runOnMainSync(a::finish);
             }
         }
+    }
+
+    private static long videoPackets(SessionDiagnostics diagnostics) {
+        var match = java.util.regex.Pattern.compile("Video packets: ([0-9]+) sent").matcher(
+            diagnostics.describe(SystemClock.elapsedRealtime()));
+        assertTrue("Diagnostic summary has a sampled video count", match.find());
+        return Long.parseLong(match.group(1));
     }
 
     private static boolean sending(MainActivity a) {

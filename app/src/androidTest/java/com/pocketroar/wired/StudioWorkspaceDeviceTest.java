@@ -33,6 +33,11 @@ public final class StudioWorkspaceDeviceTest {
                 assertAction(content, "Connect source", true, activity);
                 assertAction(content, "Go live", false, activity);
                 assertAction(content, "Stop", false, activity);
+                assertAction(content, "Session diagnostics", true, activity);
+                assertTrue(findAction(content, "Session diagnostics").performClick());
+                // Inspecting the local summary never arms the camera or publisher.
+                assertEquals("STANDBY", badge.getText().toString());
+                assertFalse(findAction(content, "Go live").isEnabled());
             });
         } finally {
             inst.runOnMainSync(activity::finish);

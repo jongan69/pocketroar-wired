@@ -159,3 +159,14 @@ Capture both receiver sessions and check decodable H.264 keyframes,
 silent AAC, monotonic timestamps within each session, and the actual gap.
 Also test repeated flapping, expiry, auth rejection, wrong destination,
 and pressing Home during backoff. Do not test on a public channel.
+
+At reconnect-only commit `614c5ed`, the Moto passed the short-outage,
+Stop, and opt-in revocation instrumentation cases. The two captured video
+connections each decoded 30 H.264 video frames and 48 AAC frames; both
+started with a video keyframe and had monotonic timestamps within the
+individual capture. This confirms recovery onto a new receiver connection,
+not seamless playback over the gap. After combining with studio diagnostics,
+repeat the same smoke and confirm one on-device attempt summary retains the
+previous publisher's sampled counts and adds the resumed publisher's counts.
+The sender counters shown in the compact stream monitor are for the current
+transport; the detailed summary spans the explicitly authorized lab attempt.

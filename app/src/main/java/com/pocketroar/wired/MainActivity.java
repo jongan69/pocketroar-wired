@@ -44,16 +44,19 @@ public final class MainActivity extends Activity {
     private TextView headline, stats, deviceStatus, monitorBadge;
     private StudioUi studio;
     private DeviceStatusReader deviceStatusReader;
+    private SessionDiagnostics sessionDiagnostics;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
         @Override public void run() {
             lastDeviceSnapshot = deviceStatusReader.read();
+            if (sessionDiagnostics != null) sessionDiagnostics.device(lastDeviceSnapshot);
             updateDeviceStatus();
             ui.postDelayed(this, 5_000L);
         }
     };
     private SurfaceView preview;
     private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, quickLab;
+    private Button kickDraft;
     private DestinationVault vault;
     private TextView platformNote;
     private Spinner overlay;
@@ -187,6 +190,14 @@ public final class MainActivity extends Activity {
                 catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
             }
         });
+        kickDraft = button(getString(R.string.kick_draft_action));
+        kickDraft.setVisibility(View.GONE);
+        addSpaced(options, kickDraft, 4);
+        kickDraft.setOnClickListener(v -> {
+            if (engine == null && mode() == StreamPolicy.Mode.KICK) {
+                new KickDraftEditor(this, () -> put(getString(R.string.kick_draft_saved))).show();
+            }
+        });
         server = field("From platform dashboard", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         key = field("Encrypted on this device", InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         addCredential(options, "Server URL", server);
@@ -280,6 +291,16 @@ public final class MainActivity extends Activity {
         checkUsb = button("Check USB connection");
         addSpaced(options, checkUsb, 4);
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
+        Button sessionSummary = button("Session diagnostics");
+        addSpaced(options, sessionSummary, 4);
+        sessionSummary.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Session diagnostics · local only")
+            .setMessage(sessionDiagnostics == null
+                ? "Start a broadcast to collect a session summary. Nothing is uploaded or saved."
+                : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime())
+                    + "\n\nKept in this Studio screen only. Nothing is uploaded or saved.")
+            .setPositiveButton("Close", null)
+            .show());
 
         connect.setOnClickListener(v -> {
             pendingLabStart = false;
@@ -302,12 +323,13 @@ public final class MainActivity extends Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
                 if (creatorSetup == null || !canEditDestination()) return;
                 platformNote.setText(switch(mode()) {
-                    case KICK -> "Verified video path. Set stream title, category and audience in Kick until account linking is enabled.";
+                    case KICK -> getString(R.string.kick_draft_platform_note);
                     case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
                     case LAB -> "Debug-only receiver on your trusted Wi-Fi network.";
                     default -> "Specify an authorized secure RTMPS destination.";
                 });
                 creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
+                kickDraft.setVisibility(mode() == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
                 // A destination switch must not carry a previous platform's credentials.
                 if (DestinationVault.eligible(mode()))
                     getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
@@ -468,6 +490,7 @@ public final class MainActivity extends Activity {
         connect.setEnabled(idle);
         checkUsb.setEnabled(idle);
         creatorSetup.setEnabled(idle);
+        kickDraft.setEnabled(idle);
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
@@ -608,6 +631,8 @@ public final class MainActivity extends Activity {
         queueBytes = 0;
         requestedBitrate = configuredBitrate;
         requestedFps = StreamPolicy.FPS;
+        sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
+        sessionDiagnostics.device(lastDeviceSnapshot);
         controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         framePressure = controller == null ? null : new AdaptiveFramePressure();
@@ -650,6 +675,9 @@ public final class MainActivity extends Activity {
                         reset("Private ingest acknowledgement was out of sequence. Stream stopped.");
                         return;
                     }
+                    // The pinned sender resets all packet counters during transport teardown.
+                    // A confirmed replacement transport starts from zero inside this same summary.
+                    if (retried && sessionDiagnostics != null) sessionDiagnostics.transportRestarted();
                     state = State.PUBLISHING;
                     everSent = false;
                     // The encoder may have started before RTMP publish acceptance. Ask for
@@ -669,12 +697,21 @@ public final class MainActivity extends Activity {
             @Override public void onConnectionFailed(String reason) {
                 ui.post(() -> handleIngestFailure(g, reason));
             }
-            @Override public void onNewBitrate(long bitrate) { ui.post(() -> { if (g == generation) reportedBitrate = bitrate; }); }
+            @Override public void onNewBitrate(long bitrate) {
+                ui.post(() -> {
+                    if (g != generation || state == State.RECONNECTING
+                            || (labReconnect != null && labReconnect.recovering() && !everSent)) return;
+                    reportedBitrate = bitrate;
+                    if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
+                });
+            }
             @Override public void onStreamingStats(StreamingStatsReport report) {
                 ui.post(() -> {
                     if (g != generation || state != State.PUBLISHING || engine == null) return;
                     queueBytes = report.getQueueBytesOut();
-                    if (controller == null || (labReconnect != null && labReconnect.recovering() && !everSent)) return;
+                    boolean awaitingReconnectMedia = labReconnect != null && labReconnect.recovering() && !everSent;
+                    if (!awaitingReconnectMedia && sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
+                    if (controller == null || awaitingReconnectMedia) return;
                     int next = controller.update(report);
                     try {
                         // The codec method has no positive acknowledgement; report this as a requested target.
@@ -694,6 +731,8 @@ public final class MainActivity extends Activity {
                         controller = null;
                         framePressure = null;
                         put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
+                    } finally {
+                        if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate, requestedFps);
                     }
                 });
             }
@@ -711,6 +750,9 @@ public final class MainActivity extends Activity {
         if (g != generation || epoch != mediaEpoch || state != State.PUBLISHING || engine == null) return;
         var client = engine.getStreamClient();
         long sent = client.getSentVideoFrames();
+        long dropped = client.getDroppedVideoFrames();
+        if (sessionDiagnostics != null) sessionDiagnostics.packets(sent, client.getSentAudioFrames(),
+            dropped, client.getDroppedAudioFrames());
         long now = android.os.SystemClock.elapsedRealtime();
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
@@ -728,7 +770,7 @@ public final class MainActivity extends Activity {
             put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
         stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
-            + client.getDroppedVideoFrames() + " dropped\nTarget: " + (requestedBitrate / 1000)
+            + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
             + " kb/s  ·  Queue: " + (queueBytes / 1024) + " KiB  ·  FPS cap: " + requestedFps);
         stats.setContentDescription(stats.getText());
         ui.postDelayed(() -> readMetrics(g, epoch),1000);
@@ -760,6 +802,7 @@ public final class MainActivity extends Activity {
             case WAIT -> { }
         }
         LabReconnect.Plan plan = lease.plan();
+        sampleLastTransport(); // Capture the current epoch before the retry resets SDK counters.
         state = State.RECONNECTING;
         ++mediaEpoch;
         reportedBitrate = queueBytes = 0;
@@ -798,9 +841,21 @@ public final class MainActivity extends Activity {
         labReconnect = null;
     }
 
+    private void sampleLastTransport() {
+        // During backoff or the connect handshake the native counters may already be reset.
+        if (engine == null || state != State.PUBLISHING || sessionDiagnostics == null) return;
+        var client = engine.getStreamClient();
+        sessionDiagnostics.packets(client.getSentVideoFrames(), client.getSentAudioFrames(),
+            client.getDroppedVideoFrames(), client.getDroppedAudioFrames());
+    }
+
     private void reset(String message) {
         ++generation; // Late callbacks cannot revive a previous stream.
         ++mediaEpoch;
+        if (sessionDiagnostics != null) {
+            sampleLastTransport();
+            sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
+        }
         clearReconnect();
         RtmpStream old = engine;
         engine = null;

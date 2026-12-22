@@ -110,7 +110,21 @@ public final class LabQuickstartDeviceTest {
             if (useAdaptive && !stress) inst.runOnMainSync(() -> assertTrue("Low-motion uncongested link keeps configured 3.5 Mb/s video target",
                 views(a).stream().filter(TextView.class::isInstance).map(v->((TextView)v).getText().toString())
                     .anyMatch(t->t.contains("Target: 3500 kb/s"))));
-            inst.runOnMainSync(() -> button(a,"Stop").performClick());
+            inst.runOnMainSync(() -> {
+                button(a,"Stop").performClick();
+                if (useAdaptive && !stress) {
+                    SessionDiagnostics report = (SessionDiagnostics) field(a,"sessionDiagnostics");
+                    assertNotNull(report);
+                    String description = report.describe(SystemClock.elapsedRealtime());
+                    assertTrue("Stopped local attempt retains actual video packet counts",
+                        description.matches("(?s).*Video packets: [1-9][0-9]* sent / [0-9]+ dropped.*"));
+                    assertTrue("Stopped local attempt retains actual audio packet counts",
+                        description.matches("(?s).*Audio packets: [1-9][0-9]* sent / [0-9]+ dropped.*"));
+                    assertTrue(description.startsWith("Last attempt"));
+                    assertFalse(description.contains(BuildConfig.WIRED_LAB_SERVER));
+                    assertFalse(description.contains(BuildConfig.WIRED_LAB_KEY));
+                }
+            });
         }finally{inst.runOnMainSync(a::finish);}
     }
     private static Object field(MainActivity a,String name){try{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(a);}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
