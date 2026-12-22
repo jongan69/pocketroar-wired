@@ -116,3 +116,38 @@ target/queue/FPS; check standard and large font sizes. Capture the receiver
 and verify no preview UI, letterbox matte, or status badge is encoded into
 the outgoing 720p video. Repeat on release without enabling a camera or
 broadcast; debug-only controls must not be visible.
+
+## Receiver qualification (local files only)
+
+Use Python 3.10+ and FFmpeg/FFprobe (an FFmpeg build supporting `-fps_mode` and
+rational `-enc_time_base`). For a steady 720p30 H.264/AAC 48 kHz stereo run:
+
+```sh
+python3 tools/qualify_receiver.py /path/to/private-capture.flv \
+  --minimum-seconds 1800 --min-video-pps 29 --min-audio-pps 45
+```
+
+Select measured limits **before** the run. A recovery/ABR stress test has a
+different profile: e.g. a permitted video gap of one second, while audio remains
+at 100 ms maximum; explicitly record the selected bounds. Never lower a threshold
+after observing a failure to claim that the original requirement passed.
+
+The JSON output reports complete decode, stream profile, first keyframe flag,
+raw packet cadence, missing or corrupt packets, non-monotonic timestamps,
+maximum gaps, initial/final encoded offsets, and sustained packet payload rate.
+It reads packets incrementally (constant memory with respect to duration), uses
+no network, and exits nonzero on a failed gate. Correctly flagged keyframes and
+full decode are not a proof of IDR syntax or visible scene continuity. AAC packet
+cadence assumes the selected encoder profile: measure it separately if the
+encoder produces other frame lengths. A short, muted synthetic capture cannot
+qualify microphone quality, glass-to-glass latency, long-run reliability,
+camera replacement, or viewer experience.
+
+Offline replay on the retained private Moto captures: gated SRT 353 video/478
+audio packets, maximum gaps 46.511/39.678 ms, clean full decode using the 10 s
+transport smoke profile; the ~210 s adaptive interruption fixture also passes
+the separately defined 180 s stress profile (video gap <=1 s, audio <=100 ms,
+final/initial encoded offset <=500 ms). The SRT audio cadence is approximately
+40 packets/s, which fails the stricter 45/s steady-profile floor and requires
+additional pacing investigation; don't interpret the smoke pass as audio
+qualification. No actual media files or credentials belong in Git.
