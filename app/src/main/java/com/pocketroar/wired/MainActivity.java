@@ -44,10 +44,12 @@ public final class MainActivity extends Activity {
     private TextView headline, stats, deviceStatus, monitorBadge;
     private StudioUi studio;
     private DeviceStatusReader deviceStatusReader;
+    private SessionDiagnostics sessionDiagnostics;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
         @Override public void run() {
             lastDeviceSnapshot = deviceStatusReader.read();
+            if (sessionDiagnostics != null) sessionDiagnostics.device(lastDeviceSnapshot);
             updateDeviceStatus();
             ui.postDelayed(this, 5_000L);
         }
@@ -257,6 +259,16 @@ public final class MainActivity extends Activity {
         checkUsb = button("Check USB connection");
         addSpaced(options, checkUsb, 4);
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
+        Button sessionSummary = button("Session diagnostics");
+        addSpaced(options, sessionSummary, 4);
+        sessionSummary.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Session diagnostics · local only")
+            .setMessage(sessionDiagnostics == null
+                ? "Start a broadcast to collect a session summary. Nothing is uploaded or saved."
+                : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime())
+                    + "\n\nKept in this Studio screen only. Nothing is uploaded or saved.")
+            .setPositiveButton("Close", null)
+            .show());
 
         connect.setOnClickListener(v -> {
             pendingLabStart = false;
@@ -574,6 +586,8 @@ public final class MainActivity extends Activity {
         queueBytes = 0;
         requestedBitrate = configuredBitrate;
         requestedFps = StreamPolicy.FPS;
+        sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
+        sessionDiagnostics.device(lastDeviceSnapshot);
         controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         framePressure = controller == null ? null : new AdaptiveFramePressure();
@@ -608,11 +622,18 @@ public final class MainActivity extends Activity {
             @Override public void onConnectionFailed(String ignored) {
                 ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
             }
-            @Override public void onNewBitrate(long bitrate) { ui.post(() -> { if (g == generation) reportedBitrate = bitrate; }); }
+            @Override public void onNewBitrate(long bitrate) {
+                ui.post(() -> {
+                    if (g != generation) return;
+                    reportedBitrate = bitrate;
+                    if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
+                });
+            }
             @Override public void onStreamingStats(StreamingStatsReport report) {
                 ui.post(() -> {
                     if (g != generation || state != State.PUBLISHING || engine == null) return;
                     queueBytes = report.getQueueBytesOut();
+                    if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
                     if (controller == null) return;
                     int next = controller.update(report);
                     try {
@@ -633,6 +654,8 @@ public final class MainActivity extends Activity {
                         controller = null;
                         framePressure = null;
                         put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
+                    } finally {
+                        if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate, requestedFps);
                     }
                 });
             }
@@ -650,6 +673,9 @@ public final class MainActivity extends Activity {
         if (g != generation || state != State.PUBLISHING || engine == null) return;
         var client = engine.getStreamClient();
         long sent = client.getSentVideoFrames();
+        long dropped = client.getDroppedVideoFrames();
+        if (sessionDiagnostics != null) sessionDiagnostics.packets(sent, client.getSentAudioFrames(),
+            dropped, client.getDroppedAudioFrames());
         long now = android.os.SystemClock.elapsedRealtime();
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
@@ -659,13 +685,14 @@ public final class MainActivity extends Activity {
             put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
         stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
-            + client.getDroppedVideoFrames() + " dropped\nTarget: " + (requestedBitrate / 1000)
+            + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
             + " kb/s  ·  Queue: " + (queueBytes / 1024) + " KiB  ·  FPS cap: " + requestedFps);
         stats.setContentDescription(stats.getText());
         ui.postDelayed(() -> readMetrics(g),1000);
     }
     private void reset(String message) {
         ++generation; // Late callbacks cannot revive a previous stream.
+        if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
         RtmpStream old = engine;
         engine = null;
         controller = null;
