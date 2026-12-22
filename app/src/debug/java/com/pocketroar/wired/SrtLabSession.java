@@ -8,7 +8,6 @@ import android.os.SystemClock;
 import com.pedro.common.AudioCodec;
 import com.pedro.common.ConnectChecker;
 import com.pedro.common.VideoCodec;
-import com.pedro.encoder.input.sources.audio.SilenceAudioSource;
 import com.pedro.library.srt.SrtStream;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,11 +79,11 @@ final class SrtLabSession {
                 @Override public void onAuthError() { failed(); }
                 @Override public void onAuthSuccess() {}
                 @Override public void onNewBitrate(long ignored) {}
-            }, source, new SilenceAudioSource());
+            }, source, new PacedSrtSilenceSource());
             stream.setVideoCodec(VideoCodec.H264);
             stream.setAudioCodec(AudioCodec.AAC);
             if (!stream.prepareVideo(1280, 720, 2_000_000, 30, 2, 0)
-                    || !stream.prepareAudio(48_000, true, 96_000)) {
+                    || !stream.prepareAudio(SrtSilencePacing.SAMPLE_RATE, true, 96_000)) {
                 result = Result.MEDIA_ERROR;
             } else {
                 result = interrupted(manager, initial, failure);
