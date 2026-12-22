@@ -17,8 +17,25 @@ android {
 }
 dependencies {
   implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
-  implementation 'com.herohan:UVCAndroid:1.0.13'
+  implementation files('libs/UVCAndroid-sony-bulk-patched.aar')
+  runtimeOnly 'androidx.core:core:1.13.1'
+  runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
+  runtimeOnly 'androidx.appcompat:appcompat:1.6.1'
+  runtimeOnly 'androidx.annotation:annotation:1.8.0'
+  runtimeOnly 'cn.hutool:hutool-core:5.8.35'
   testImplementation 'junit:junit:4.13.2'
   androidTestImplementation 'androidx.test:runner:1.7.0'
   androidTestImplementation 'androidx.test:rules:1.7.0'
 }
+
+// Local file dependencies are not covered by Gradle's Maven verification metadata.
+def sonyUvc = file('libs/UVCAndroid-sony-bulk-patched.aar')
+def expectedSonyUvc = '4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9'
+tasks.register('verifySonyUvc') {
+  inputs.file(sonyUvc)
+  doLast {
+    def actual = java.security.MessageDigest.getInstance('SHA-256').digest(sonyUvc.bytes).encodeHex().toString()
+    if (actual != expectedSonyUvc) throw new GradleException('Sony UVC artifact checksum mismatch')
+  }
+}
+tasks.named('preBuild').configure { dependsOn('verifySonyUvc') }

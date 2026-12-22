@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats;
     private SurfaceView preview;
-    private Button connect, go, stop, pickOverlay;
+    private Button connect, go, stop, pickOverlay, checkUsb;
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
@@ -108,6 +108,9 @@ public final class MainActivity extends Activity {
         go = button("Go live"); row.addView(go);
         stop = button("Stop"); row.addView(stop);
         options.addView(row);
+        checkUsb = button("Check USB connection");
+        options.addView(checkUsb);
+        checkUsb.setOnClickListener(v -> put(SonyUsbSource.inspect(this)));
 
         connect.setOnClickListener(v -> {
             if (missingPermission()) {
@@ -208,6 +211,7 @@ public final class MainActivity extends Activity {
     private void controls() {
         boolean idle = engine == null;
         connect.setEnabled(idle);
+        checkUsb.setEnabled(idle);
         go.setEnabled(state == State.READY);
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
@@ -233,7 +237,7 @@ public final class MainActivity extends Activity {
         final boolean testRun = mode() == StreamPolicy.Mode.LAB;
         try {
             VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
-                : new SonyUsbSource(ui, new SonyUsbSource.Observer() {
+                : new SonyUsbSource(getApplicationContext(), ui, new SonyUsbSource.Observer() {
                     @Override public void waiting(String message) { if (generation == g) put(message); }
                     @Override public void ready(int w,int h,int f) { MainActivity.this.ready(g, "Sony USB verified: " + w + "×" + h + " at " + f + " fps."); }
                     @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
@@ -270,8 +274,8 @@ public final class MainActivity extends Activity {
             controls();
             ui.postDelayed(() -> {
                 if (generation == g && state == State.PREVIEW)
-                    reset("No usable frame arrived. Check Sony USB Streaming, cable and permissions.");
-            }, 15_000);
+                    reset(source instanceof SonyUsbSource sony ? sony.timeoutMessage() : "No usable test frame arrived.");
+            }, 20_000);
         } catch (RuntimeException ignored) {
             reset("Could not start the preview or the encoder.");
         }
