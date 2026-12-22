@@ -28,3 +28,30 @@ The instrumentation asserts local swaps, phase ordering, continued sender packet
 ## Moto receiver evidence (2026-12-22)
 
 The first run sent amber and blue, but the initial green marker was not independently decodable by the receiver before slate. The test now requests an initial keyframe and waits for a sustained original marker before handoff. The second run passed instrumentation and one private receiver connection: 358 decoded H.264 720p frames (65 green, 271 amber, 22 blue), 495 AAC packets of generated silence. Full decode clean; all captured video/audio PTS/DTS monotonically increasing; maximum video packet PTS gap 58 ms, audio 35 ms. 342 unique scaled frame hashes across 358 frames (moving marker; 10 adjacent repeat hashes). The amber period continued beyond the former 7-second watchdog gap; elapsed spans measured from receiver timestamps. This is test-only synthetic EGL/BufferQueue proof, not physical UVC handoff, thermal, real-mic, or public approval. ADB reverse mapping was removed and the existing combined development APK restored afterward.
+
+## Staged UVC candidate follow-up
+
+The optional physical test uses the app's existing `UsbCameraSource` with a **new, attempt-specific decoder input SurfaceTexture**, not the RTMP encoder's texture. The amber slate continues during CameraHelper start. The RAW "ready" callback is ignored for cutover; a texture timestamp must advance, and the bridge must successfully swap that image into the same encoder-facing surface. A nine-second warmup deadline retires an empty candidate, and one second without a fresh frame on the active camera returns to the slate. Each new attempt owns its own generation token and GL texture/queue; retiring one does not change the output or restart the encoder or publish connection. This is still internal instrumentation, not the app's actual main/source chooser logic.
+
+Run case-by-case, keeping the same loopback receiver setup (pass test method explicitly so receiver recordings remain distinct):
+
+```sh
+adb shell am instrument -w -e bridge_timeout_lab true \
+  -e class 'com.pocketroar.wired.BridgeLabDeviceTest#emptyCandidateTimesOutWithoutInterruptingSlate' \
+  com.pocketroar.wired.test/androidx.test.runner.AndroidJUnitRunner
+
+adb shell am instrument -w -e bridge_uvc_lab true \
+  -e class 'com.pocketroar.wired.BridgeLabDeviceTest#usbPrewarmAndExplicitSwapStayOnOnePrivatePublisher' \
+  com.pocketroar.wired.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Pre-grant UVC permission using the local preview setup before the physical case. Connect the first camera by itself. When the first real feed is visible at the receiver, unplug it; wait for the slate to be visible and the USB port to be vacant before attaching the replacement camera. Test Sony→DJI and DJI→Sony independently. Deliberately try a camera in file-transfer rather than webcam mode as a separate failure case. Sender assertions are useful but verify the decoded receiver capture, timestamps, slate and audio boundaries as above. Confirm that same-device reattach works after asynchronous helper teardown; the helper API does not acknowledge removal completion. Benchmark the extra GLES stage against direct UVC before enabling for everyday streams.
+
+### Audio and user slate release criteria
+
+- Both fixture tests use `SilenceAudioSource`, regardless of the connected camera. No microphone audio is collected or sent. The existing PR #20 path defaults to muting during the slate and preserving the prior mute preference on return; this follow-up does not change it.
+- For real use, keep the already-authorized AAC/phone-mic path alive across the camera changes. Offer a clearly labeled **Keep phone microphone on during camera loss** option, off by default. Do not silently enable a previously muted mic, or activate a different audio route on disconnect. An existing phone mic selection must be verified at runtime (check the routed input after USB attach/detach; a camera or hub may be a USB audio device). Test gate: receiver captures clearly agreed speech through both transitions with consent-on, and no speech with consent-off or previously muted. Log no audio. The production switch still needs a user-visible mute state and an immediate mute action.
+- Load a user-selected slate graphic before the session can start, validate bounds, upload it once as a texture, and keep a built-in fallback if the configured graphic cannot render. Avoid capturing the last personal camera frame as an implicit default. A built-in amber marker is intentionally used only in this fixture; custom images and user audio settings have not been implemented.
+- Stop, background exit, and the overall recovery deadline must end the original session and invalidate all queued candidates and retries. The fixture exercises bounded *candidate* timeout and cleanup in `finally`; it does not prove the real Activity Stop or its overall recovery deadline integration.
+
+`RecoverySlatePolicy` is a tested, non-integrated contract for these future UI features: only a decoded nonanimated image within device texture limits and an 8 MiB RGBA budget is eligible; everything else falls back to a built-in slate. Audio instructions can only request mute or preserve the current state, never unmute a muted mic. Before loading any user file, its header bounds still need to be inspected to avoid unbounded decoding; this pure rule does not perform decoding, texture upload or route detection.

@@ -1,5 +1,6 @@
 package com.pocketroar.wired;
 
+import android.content.Context;
 import android.graphics.SurfaceTexture;
 import android.opengl.EGL14;
 import android.opengl.EGLExt;
@@ -32,6 +33,8 @@ final class BridgeLabSource extends VideoSource {
     private volatile long phaseFrames;
     private volatile String error;
     private volatile int firstReplacementFrames;
+    private volatile String candidateResult;
+    private volatile boolean candidatePending;
 
     @Override public boolean create(int width, int height, int fps, int rotation) {
         return width == W && height == H && fps == StreamPolicy.FPS && rotation == 0;
@@ -46,6 +49,29 @@ final class BridgeLabSource extends VideoSource {
     long phaseFrames() { return phaseFrames; }
     String error() { return error; }
     int cutovers() { return firstReplacementFrames; }
+    String candidateResult() { return candidateResult; }
+    boolean candidatePending() { return candidatePending; }
+
+    void showSlate() {
+        Worker current = worker;
+        if (current == null) throw new IllegalStateException("Bridge is not running");
+        current.handler.post(() -> {
+            if (worker == current && current.phase == Phase.ORIGINAL) current.phase = Phase.SLATE;
+        });
+    }
+
+    /** Explicit selection of one enumerated UVC model. The existing RTMP session is untouched. */
+    void warmUsb(Context c, CameraRecovery.Identity expected, long timeoutMs) {
+        Worker current = worker;
+        if (current == null) throw new IllegalStateException("Bridge is not running");
+        if (expected == null || timeoutMs < 1000 || timeoutMs > 30_000)
+            throw new IllegalArgumentException("Select one UVC model and bound prewarm to 1–30 seconds");
+        Context app = c.getApplicationContext();
+        current.handler.post(() -> {
+            if (worker != current || current.phase != Phase.SLATE || current.replacementTexture != null) return;
+            current.beginUsb(app, expected, timeoutMs);
+        });
+    }
 
     void delayReplacement(long delayMs) {
         Worker current = worker;
@@ -57,12 +83,23 @@ final class BridgeLabSource extends VideoSource {
         });
     }
 
+    void warmWithoutFrames(long timeoutMs) {
+        Worker current = worker;
+        if (current == null) throw new IllegalStateException("Bridge is not running");
+        current.handler.post(() -> {
+            if (worker != current || current.phase != Phase.SLATE || current.replacementTexture != null) return;
+            current.beginCandidate(timeoutMs);
+        });
+    }
+
     @Override public synchronized void start(SurfaceTexture texture) {
         if (worker != null) return;
         error = null;
         presented = null;
         phaseFrames = 0;
         firstReplacementFrames = 0;
+        candidateResult = null;
+        candidatePending = false;
         setSurfaceTexture(texture);
         texture.setDefaultBufferSize(W, H);
         Worker next = new Worker(texture);
@@ -101,6 +138,10 @@ final class BridgeLabSource extends VideoSource {
         EGLConfig config;
         SurfaceTexture replacementTexture;
         Surface replacementSurface;
+        UsbCameraSource usbCandidate;
+        long candidateEpoch;
+        RecoveryInputReadiness readiness;
+        static final long USB_FRAME_STALL_MS = 1000;
         Phase phase = Phase.ORIGINAL;
         int program, externalTexture, pos, uv, matrix;
         boolean pendingInput, inputOutstanding, inputReady;
@@ -140,27 +181,95 @@ final class BridgeLabSource extends VideoSource {
         void beginReplacement() {
             if (worker != this || phase != Phase.SLATE || error != null) return;
             try {
-                makeCurrent(outWindow);
-                program = shaders();
-                pos = GLES20.glGetAttribLocation(program, "position");
-                uv = GLES20.glGetAttribLocation(program, "uv");
-                matrix = GLES20.glGetUniformLocation(program, "transform");
-                int[] id = new int[1];
-                GLES20.glGenTextures(1, id, 0);
-                externalTexture = id[0];
-                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture);
-                GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-                GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-                GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-                GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-                replacementTexture = new SurfaceTexture(externalTexture);
-                replacementTexture.setDefaultBufferSize(INPUT_W, INPUT_H);
-                replacementTexture.setOnFrameAvailableListener(ignored -> {
-                    if (worker == this) pendingInput = true;
-                }, handler);
+                openInput(INPUT_W, INPUT_H);
                 replacementSurface = new Surface(replacementTexture);
                 inWindow = window(replacementSurface);
             } catch (RuntimeException e) { fail(e); }
+        }
+
+        boolean beginCandidate(long timeoutMs) {
+            try {
+                openInput(W, H);
+                candidatePending = true;
+                candidateResult = "Waiting for replacement texture";
+                readiness = new RecoveryInputReadiness(SystemClock.elapsedRealtime() + timeoutMs, USB_FRAME_STALL_MS);
+                return true;
+            } catch (RuntimeException e) {
+                retireCandidate("Could not create replacement texture");
+                return false;
+            }
+        }
+
+        void beginUsb(Context app, CameraRecovery.Identity expected, long timeoutMs) {
+            if (!beginCandidate(timeoutMs)) return;
+            final long epoch = candidateEpoch;
+            try {
+                UsbCameraSource camera = new UsbCameraSource(app, handler, new UsbCameraSource.Observer() {
+                    @Override public void waiting(String ignored) {}
+                    @Override public void ready(String ignored) {
+                        // RAW confirms a USB packet, not that the drawable input queue produced a frame.
+                    }
+                    @Override public void lost(String ignored) {
+                        handler.post(() -> {
+                            if (worker == Worker.this && candidateEpoch == epoch)
+                                retireCandidate("USB candidate disconnected");
+                        });
+                    }
+                }, expected);
+                usbCandidate = camera;
+                if (!camera.init(W, H, StreamPolicy.FPS, 0))
+                    throw new IllegalStateException("Camera candidate rejected output format");
+                camera.start(replacementTexture);
+            } catch (RuntimeException e) {
+                retireCandidate("USB candidate setup failed");
+            }
+        }
+
+        void openInput(int width, int height) {
+            makeCurrent(outWindow);
+            if (program == 0) program = shaders();
+            pos = GLES20.glGetAttribLocation(program, "position");
+            uv = GLES20.glGetAttribLocation(program, "uv");
+            matrix = GLES20.glGetUniformLocation(program, "transform");
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            externalTexture = id[0];
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            replacementTexture = new SurfaceTexture(externalTexture);
+            replacementTexture.setDefaultBufferSize(width, height);
+            long epoch = ++candidateEpoch;
+            replacementTexture.setOnFrameAvailableListener(ignored -> {
+                if (worker == this && candidateEpoch == epoch) pendingInput = true;
+            }, handler);
+        }
+
+        void retireCandidate(String reason) {
+            ++candidateEpoch;
+            candidatePending = false;
+            pendingInput = inputOutstanding = inputReady = false;
+            inputTimeNs = 0;
+            if (readiness != null) readiness.close();
+            readiness = null;
+            phase = Phase.SLATE;
+            candidateResult = reason;
+            UsbCameraSource candidate = usbCandidate;
+            usbCandidate = null;
+            if (candidate != null) candidate.release();
+            // Each attempt owns a fresh GL name and BufferQueue. Never reconnect the
+            // next helper to a surface whose old async producer is being released.
+            if (replacementTexture != null) {
+                replacementTexture.setOnFrameAvailableListener(null);
+                replacementTexture.release();
+                replacementTexture = null;
+            }
+            if (externalTexture != 0) {
+                GLES20.glDeleteTextures(1, new int[]{externalTexture}, 0);
+                externalTexture = 0;
+            }
         }
 
         void tick() {
@@ -181,10 +290,19 @@ final class BridgeLabSource extends VideoSource {
                     replacementTexture.updateTexImage();
                     inputOutstanding = false;
                     long timestamp = replacementTexture.getTimestamp();
-                    if (timestamp > inputTimeNs) {
+                    if (readiness != null ? readiness.latch(timestamp, SystemClock.elapsedRealtime())
+                            : timestamp > inputTimeNs) {
                         inputTimeNs = timestamp;
                         replacementTexture.getTransformMatrix(transform);
                         inputReady = true;
+                    }
+                }
+
+                if (readiness != null) {
+                    switch (readiness.state(SystemClock.elapsedRealtime())) {
+                        case TIMED_OUT -> retireCandidate("Candidate timed out without a drawable frame");
+                        case STALLED -> retireCandidate("USB frames stopped; slate restored");
+                        default -> {}
                     }
                 }
 
@@ -198,6 +316,16 @@ final class BridgeLabSource extends VideoSource {
                     marker(W, H, 0.95f, 0.53f, 0.02f);
                 }
                 swap(outWindow, clockNs);
+                if (readiness != null && frame == Phase.REPLACEMENT
+                        && readiness.presented(SystemClock.elapsedRealtime())) {
+                    candidatePending = false;
+                    candidateResult = "Replacement USB texture presented";
+                }
+                if (readiness != null && frame == Phase.REPLACEMENT
+                        && readiness.state(SystemClock.elapsedRealtime()) != RecoveryInputReadiness.State.LIVE) {
+                    retireCandidate("USB candidate deadline passed during output swap");
+                    frame = Phase.SLATE;
+                }
                 if (presented != frame) {
                     phaseFrames = 0;
                     if (frame == Phase.REPLACEMENT) firstReplacementFrames++;
@@ -262,6 +390,7 @@ final class BridgeLabSource extends VideoSource {
 
         void cleanup() {
             try {
+                if (readiness != null || usbCandidate != null) retireCandidate("Replacement candidate stopped");
                 if (replacementTexture != null) replacementTexture.setOnFrameAvailableListener(null);
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
