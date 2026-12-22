@@ -52,7 +52,9 @@ public final class MainActivity extends Activity {
     private Spinner destination, quality;
     private CheckBox pattern, adaptive;
     private AdaptiveVideoBitrate controller;
-    private int configuredBitrate, appliedBitrate;
+    private AdaptiveFramePressure framePressure;
+    private int requestedFps;
+    private int configuredBitrate, requestedBitrate;
     private long queueBytes;
     private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
     private long reportedBitrate;
@@ -460,9 +462,11 @@ public final class MainActivity extends Activity {
         everSent = false;
         reportedBitrate = 0;
         queueBytes = 0;
-        appliedBitrate = configuredBitrate;
+        requestedBitrate = configuredBitrate;
+        requestedFps = StreamPolicy.FPS;
         controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
+        framePressure = controller == null ? null : new AdaptiveFramePressure();
         put("Connecting. Not live yet.");
         controls();
         try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
@@ -501,12 +505,23 @@ public final class MainActivity extends Activity {
                     queueBytes = report.getQueueBytesOut();
                     if (controller == null) return;
                     int next = controller.update(report);
-                    if (next == appliedBitrate) return;
                     try {
-                        engine.setVideoBitrateOnFly(next);
-                        appliedBitrate = next;
+                        // The codec method has no positive acknowledgement; report this as a requested target.
+                        if (next != requestedBitrate) {
+                            engine.setVideoBitrateOnFly(next);
+                            requestedBitrate = next;
+                        }
+                        if (framePressure != null) {
+                            var c = engine.getStreamClient();
+                            int cadence = framePressure.update(queueBytes,requestedBitrate,c.getDroppedVideoFrames(),c.getDroppedAudioFrames());
+                            if (cadence != requestedFps) {
+                                engine.getGlInterface().forceFpsLimit(cadence);
+                                requestedFps = cadence;
+                            }
+                        }
                     } catch (RuntimeException ignored) {
                         controller = null;
+                        framePressure = null;
                         put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
                     }
                 });
@@ -534,7 +549,7 @@ public final class MainActivity extends Activity {
         }
         stats.setText("Video packets: " + sent + " · Dropped: " + client.getDroppedVideoFrames()
             + " · Up: " + (reportedBitrate/1000) + " kb/s"
-            + " · Target: " + (appliedBitrate/1000) + " kb/s · Queue: " + (queueBytes/1024) + " KiB");
+            + " · Target: " + (requestedBitrate/1000) + " kb/s · Queue: " + (queueBytes/1024) + " KiB · FPS cap: " + requestedFps);
         ui.postDelayed(() -> readMetrics(g),1000);
     }
     private void reset(String message) {
@@ -542,6 +557,7 @@ public final class MainActivity extends Activity {
         RtmpStream old = engine;
         engine = null;
         controller = null;
+        framePressure = null;
         state = State.STOPPED;
         activeSynthetic = false;
         pendingLabStart = false;

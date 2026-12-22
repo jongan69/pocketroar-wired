@@ -40,3 +40,16 @@ Qualification: run a 720p30 private test with a repeatable high-motion source th
 Technical references: [RootEncoder queue-aware controller](https://github.com/pedroSG94/RootEncoder/blob/2.8.2/library/src/main/java/com/pedro/library/util/QueueAwareBitrateAdapter.kt), [LifeStreamer RTMP saturation research](https://github.com/dimadesu/LifeStreamer/blob/main/app/src/main/java/com/dimadesu/lifestreamer/bitrate/RtmpSendDurationBitrateRegulator.kt), [KrinikCam RTMP session controls](https://github.com/MikalaiKryvusha/KrinikCam/blob/main/feature/streaming/src/main/kotlin/com/kriniks/kcam/feature/streaming/rtmp/RtmpStreamer.kt). No competitor source code was copied.
 
 Initial evidence (2026-12-22): three local regression tests passed (low-motion with empty queue, bounded reduction, and paced recovery). A Moto G Play 2024 low-motion private Wi-Fi instrumented smoke test retained the 3.5 Mb/s ceiling and stopped cleanly; receiver captured 213 H.264 720p30 frames and 342 AAC frames, full decode clean. No constrained-link or physical high-motion result yet.
+
+### Reproduce the constrained-link test
+
+Build a debug APK with a disposable private endpoint (`WIRED_LAB_SERVER=rtmp://<private-receiver-address>:19360/live`, `WIRED_LAB_KEY=shapetest`); never embed a real platform key. Install the matching instrumentation APK. On the receiver computer, start FFmpeg bound only to loopback and the test relay bound only to a private interface:
+
+```sh
+ffmpeg -listen 1 -timeout 120 -i rtmp://127.0.0.1:19361/live/shapetest -map 0:v:0 -map 0:a:0 -c copy run.mkv
+python3 tools/private_rtmp_shaper.py --bind <private-receiver-address>
+```
+
+Run the instrumentation test `com.pocketroar.wired.LabQuickstartDeviceTest#adaptiveConstrainedHighMotion`, then repeat with a fresh file and `#fixedConstrainedHighMotion`. The stress source is built only into the instrumentation APK, generates precomputed synthetic color-noise frames, and keeps microphone muted. The relay provides a stable 8 Mb/s uplink, 32 s at 1.3 Mb/s, then recovery; no public services or OS-level network settings are touched. The `LAB_ABR` log rows contain elapsed milliseconds, video target (bps), queue bytes, sent video packets, dropped video, dropped audio. Record source/receiver timestamps and decode errors, not solely the sender's policy decision. The relay shapes TCP backpressure, not RF/network handover, and the synthetic stimulus deliberately exceeds typical real content complexity.
+
+First high-entropy stress run (Moto, 2026-12-22): the bitrate-only controller requested the floor (800 kb/s) yet the sender accumulated >3 MiB of queued data and dropped 834 video and 1,373 audio packets, including drops before the throttled phase. Receiver had 862 decoded video frames and 1,534 audio frames. This is a **failed continuity/quality gate**, despite the instrumentation assertion confirming the target changed. The deliberately extreme source plus userspace relay scheduling do not represent a real camera; target values are requests, not hardware-enforced output. The next private-only experiment also reduces raw video frame admission before encoding under sustained queue/drop pressure and restores it gradually. Packet integrity, queue drain, received cadence and audio must be measured before promotion.
