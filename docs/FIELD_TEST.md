@@ -96,3 +96,23 @@ Faster recovery candidate, 2026-12-22, exact same coherent fixture and nominal 8
 | Non-increasing PTS or DTS | 0 | 0 |
 
 The faster candidate returned to a 30 fps cap by the 47.1-second sender sample and maintained it to the end (relay recovery began at ~44 seconds after TCP acceptance; clocks are independently elapsed, not synchronized). Both FLV decodes clean; a separate real Moto low-motion private test kept its configured 3.5 Mb/s preset as expected. Stable/limited forwarded bytes were similar across runs. One matched synthetic repeat is not production evidence; raw frame gaps and actual encoder bitrate/receiver quality remain to verify with real cameras, longer varied networks, and real audio. No public stream was opened; prior combined development APK restored.
+
+## Native studio workspace visual check
+
+Launch the debug build without starting any source. Confirm that the standby
+badge, 16:9 monitor, and Connect source / Go live / Stop actions are visible;
+only Connect source is enabled. Compare a cutout landscape handset, a compact
+handset with larger system text, and a tablet or letterboxed window. Check
+both gesture and three-button navigation insets, the keyboard on the two
+credential fields, and TalkBack focus order. Confirm that Go live/Stop and the
+settings dropdowns have at least 48dp touch targets and remain distinguishable
+in dim light. Credentials must stay masked/excluded from screen captures.
+
+On the existing private synthetic test only, confirm the monitor size/position
+does not jump when status messages or packet metrics change. Confirm Preview,
+Connecting, Ingest ready, Lab feed, and Stopped are not conflated. Tap the
+status area to read the full message and telemetry, including adaptive
+target/queue/FPS; check standard and large font sizes. Capture the receiver
+and verify no preview UI, letterbox matte, or status badge is encoded into
+the outgoing 720p video. Repeat on release without enabling a camera or
+broadcast; debug-only controls must not be visible.
