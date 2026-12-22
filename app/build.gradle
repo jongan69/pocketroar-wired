@@ -30,6 +30,11 @@ android {
       buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
     }
   }
+  // Deterministic recovery fixture logic is available to both test APK and JVM tests only.
+  sourceSets {
+    test.java.srcDir 'src/sharedTest/java'
+    androidTest.java.srcDir 'src/sharedTest/java'
+  }
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17

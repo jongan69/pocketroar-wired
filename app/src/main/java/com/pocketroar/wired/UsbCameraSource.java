@@ -30,13 +30,40 @@ final class UsbCameraSource extends VideoSource {
     private final Context context;
     private volatile String stage = "No USB camera detected.";
     private final Observer observer;
+    private final CameraRecovery.Identity expectedIdentity;
+    private volatile CameraRecovery.Identity identity;
     private volatile CameraHelper helper;
     private volatile boolean running;
     private volatile int selected = -1;
     private Surface pipe;
 
     UsbCameraSource(Context context, Handler ui, Observer observer) {
+        this(context,ui,observer,null);
+    }
+    UsbCameraSource(Context context, Handler ui, Observer observer, CameraRecovery.Identity expectedIdentity) {
         this.context = context.getApplicationContext(); this.ui = ui; this.observer = observer;
+        this.expectedIdentity = expectedIdentity;
+    }
+    CameraRecovery.Identity identity() { return identity; }
+
+    static CameraRecovery.Identity soleCamera(Context context) {
+        UsbManager manager = context.getSystemService(UsbManager.class);
+        if (manager == null) return null;
+        CameraRecovery.Identity found = null;
+        for (UsbDevice device : manager.getDeviceList().values()) {
+            if (!videoCamera(device)) continue;
+            if (found != null) return null;
+            found = new CameraRecovery.Identity(device.getVendorId(),device.getProductId());
+        }
+        return found;
+    }
+
+    static boolean cameraModelAbsent(Context context, CameraRecovery.Identity model) {
+        UsbManager manager = context.getSystemService(UsbManager.class);
+        if (manager == null || model == null) return false;
+        for (UsbDevice device : manager.getDeviceList().values())
+            if (videoCamera(device) && model.matches(device.getVendorId(), device.getProductId())) return false;
+        return true;
     }
 
     static String inspect(Context context) {
@@ -86,6 +113,7 @@ final class UsbCameraSource extends VideoSource {
         running = true;
         helper = h;
         selected = -1;
+        identity = null;
         stage = inspect(context);
         observer.waiting(stage);
         ICameraHelper.StateCallback callback = new ICameraHelper.StateCallback() {
@@ -107,6 +135,8 @@ final class UsbCameraSource extends VideoSource {
                     observer.waiting(stage);
                     return;
                 }
+                if (expectedIdentity != null && !expectedIdentity.matches(d.getVendorId(),d.getProductId())) return;
+                identity = new CameraRecovery.Identity(d.getVendorId(),d.getProductId());
                 selected = d.getDeviceId();
                 stage = CameraProfile.forVendor(d.getVendorId()).label() + " USB video detected; waiting for USB permission/device open.";
                 ui.post(() -> { if (current(d)) observer.waiting(stage); });

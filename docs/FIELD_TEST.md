@@ -31,6 +31,26 @@ The private app remembers an entered and validated URL/key for Kick, custom RTMP
 
 The Moto's device-only vault test passed: two distinct platform fixtures were saved and restored independently; neither plaintext fixture nor server appeared in the preference values; forgetting one preserved the other; lab saves were rejected. A separate disposable Kick fixture was seeded, the same signed APK was installed in place, and the encrypted fixture was recovered by a new instrumentation process and then removed. This is direct evidence of update persistence, not an assertion that an uninstall, a different signer, or a compromised rooted device retains or protects keys.
 
+## Recovery slate qualification plan
+
+Run solely against the trusted private receiver with a neutral moving test image. Enable the private-lab opt-in before preparing the USB source, with the corner overlay disabled; record continuous output. Confirm initial silence, then explicitly press Resume microphone and confirm a controlled test signal. Unplug the cable, confirm full opaque slate and silent audio, then replug the same camera and confirm actual frame motion on the same receiver connection while audio stays muted. Only an explicit Resume microphone should bring audio back. Check timestamps, frame cadence, and absence of stale camera imagery while reconnecting. Test intentional Sony-to-DJI and DJI-to-Sony swaps as well, with no new ingest session. Repeat without replug for automatic stop at the configured timeout and with user Stop, permission denial and network loss. A synthetic pattern may verify preview flow but is explicitly not a substitute for physical camera recovery.
+
+### Private synthetic device evidence (2026-12-22)
+
+On Moto G Play 2024 over Wi-Fi, two instrumented tests with a synthetic source and private RTMP receiver passed: clocked opaque slate, restore, and explicit Stop on one stream; and shortened timeout without a restarted session. The receiver captured 172 and 184 H.264 frames at 1280×720 with AAC respectively; both files decoded cleanly, and maximum inter-frame PTS gaps were 55 ms and 45 ms. The synthetic microphone was already muted. Physical camera pull, real microphone restore, Sony/DJI handoff, and full-duration timeout/thermal qualification remain unverified. A camera may have a startup delay between USB enumeration and first real frame; the current replacement path still needs physical gap qualification.
+
+The original two captures exercised the earlier synthetic Activity test. The
+current `RecoverySlateDeviceTest` receiver cases use one
+`StableCameraCompositor` with test-only textures and a silent audio source;
+they no longer reflect into removed Activity source-switching methods. The
+shortened deadline case verifies that the test harness keeps slate output
+until the hold expires, then stops its original publisher. A separate
+no-capture Activity test checks private-only visibility and default-off
+behavior. Real Activity UVC recovery, Stop/timeout, selected slate pixels,
+and resume audio still need handset + receiver qualification. Test opted-in
+recovery with adaptive bitrate off first, then repeat with it on to qualify
+the combined private configuration.
+
 ## Adaptive bitrate experiment
 
 The private-lab-only adaptive bitrate checkbox uses RootEncoder 2.8.2's queue-aware controller, fed by the active session's wire statistics. The selected preset is the video ceiling, the floor is 800 kb/s and the 128 kb/s AAC allocation is subtracted before setting the live encoder's video target. Neither resolution, frame rate, GOP, nor ingest destination is changed. It is off by default. Fixed-rate public publishing remains unchanged.
