@@ -57,3 +57,11 @@ The subsequent private Mac receiver captured 20.019 seconds of the Sony camera a
 | Decode | complete video/audio decode, zero FFmpeg errors |
 
 Raw local recording is not in Git; only aggregate metrics are retained here. This validates actual Sony-to-Moto-to-private-LAN media, not remote platform playback. Initial keyframe delay is a separate startup optimization, not a measured steady-state A/V sync error. Request an IDR at RTMP publish acknowledgement and verify with a second test. Maintain the 2-second GOP as fallback. Longer motion, lighting, microphone/camera sync, network loss, hub stability, and thermal tests remain open. No Kick stream has been started.
+
+### Restart after unplug
+
+The ordinary app ends a broadcast on physical USB loss; it does not resume public ingest by itself. After reconnecting the hub/camera, **Check USB connection** distinguishes missing host enumeration from an opened USB video interface. **Connect source** must receive a new camera frame before **Go live** is available. On a camera-open failure (UVC errors 1 or 2) or an opened MJPEG preview with no frame after four seconds, the app attempts one fresh preview initialization only if the exact same USB device remains present and permitted. It does not repeat the USB permission prompt, reopen an unplugged camera, or authorize a public send. If it still fails, confirm the capture mode above, then unplug and reconnect the camera side of the known-good hub.
+
+In the pinned UVCAndroid library, code 1 is the generic camera-open error, including native open errors other than busy or exceptions during camera setup. Code 2 maps to native busy. Code 1 does not establish whether a cable, camera mode or native open operation was the underlying cause.
+
+The experimental private recovery slate is a separate stream-continuity path. Reopening a preview does not prove that a disconnected phone retained its ingest socket, sent its microphone through a slate, or switched cameras during a live broadcast. Test continuity on a private receiver before considering public use.

@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbManager;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.view.Surface;
 import com.herohan.uvcapp.CameraHelper;
 import com.herohan.uvcapp.CameraException;
@@ -32,7 +33,11 @@ final class UsbCameraSource extends VideoSource {
     private final Observer observer;
     private volatile CameraHelper helper;
     private volatile boolean running;
-    private volatile int selected = -1;
+    private static final long REOPEN_SETTLE_MS = 750;
+    private static final long FIRST_FRAME_RETRY_MS = 4_000;
+    private static volatile long lastReleaseRequestedAt = -REOPEN_SETTLE_MS;
+    private UsbDevice selected;
+    private UsbPreviewAttempt attempt;
     private Surface pipe;
 
     UsbCameraSource(Context context, Handler ui, Observer observer) {
@@ -58,7 +63,11 @@ final class UsbCameraSource extends VideoSource {
         return "No USB video interface detected. Check the data cable, USB host role, and USB Streaming or Webcam mode.";
     }
 
-    String timeoutMessage() { return stage + " No usable frame arrived. Reconnect and retry."; }
+    synchronized String timeoutMessage() {
+        if (attempt != null && attempt.waitingForFrame())
+            return stage + " No frames arrived. Reconnect through the USB hub and confirm 720p30 USB Streaming (Sony) or Webcam mode (DJI).";
+        return stage + " Tap Check USB connection, then Connect source.";
+    }
 
     @Override public boolean create(int width, int height, int fps, int rotation) {
         return width == StreamPolicy.WIDTH && height == StreamPolicy.HEIGHT && fps == StreamPolicy.FPS;
@@ -79,108 +88,234 @@ final class UsbCameraSource extends VideoSource {
         if (running) return;
         setSurfaceTexture(texture);
         texture.setDefaultBufferSize(StreamPolicy.WIDTH, StreamPolicy.HEIGHT);
-        Surface sessionPipe = new Surface(texture);
-        pipe = sessionPipe;
-        UVCUtils.init(context); // Explicit initialization required by the existing Sony SDK.
-        CameraHelper h = new CameraHelper();
+        pipe = new Surface(texture);
         running = true;
+        attempt = new UsbPreviewAttempt();
+        beginAfterRelease(attempt, null);
+    }
+
+    private void beginAfterRelease(UsbPreviewAttempt session, UsbDevice retryDevice) {
+        // CameraHelper.release queues native teardown; it is not a completion callback.
+        // A short settle interval avoids an immediate competing USB open, without blocking UI.
+        long delay = Math.max(0, REOPEN_SETTLE_MS - (SystemClock.uptimeMillis() - lastReleaseRequestedAt));
+        if (delay > 0) {
+            stage = "Resetting the USB preview…";
+            ui.postDelayed(() -> startHelper(session, retryDevice), delay);
+        } else ui.post(() -> startHelper(session, retryDevice));
+    }
+
+    private UsbDevice soleVideoDevice() {
+        UsbManager manager = context.getSystemService(UsbManager.class);
+        if (manager == null) return null;
+        UsbDevice found = null;
+        for (UsbDevice candidate : manager.getDeviceList().values()) {
+            if (!videoCamera(candidate)) continue;
+            if (found != null) return null;
+            found = candidate;
+        }
+        return found;
+    }
+
+    private static boolean sameDevice(UsbDevice first, UsbDevice second) {
+        return first != null && second != null && first.equals(second)
+            && first.getDeviceId() == second.getDeviceId()
+            && first.getVendorId() == second.getVendorId()
+            && first.getProductId() == second.getProductId();
+    }
+
+    private boolean permitted(UsbDevice device) {
+        UsbManager manager = context.getSystemService(UsbManager.class);
+        return manager != null && device != null && manager.hasPermission(device);
+    }
+
+    private synchronized void startHelper(UsbPreviewAttempt session, UsbDevice retryDevice) {
+        if (!running || attempt != session || helper != null || pipe == null) return;
+        if (retryDevice != null && (!sameDevice(retryDevice, soleVideoDevice()) || !permitted(retryDevice))) {
+            observer.lost("USB camera or permission changed during preview recovery.");
+            return;
+        }
+        final Surface sessionPipe = pipe;
+        final CameraHelper h;
+        try {
+            UVCUtils.init(context); // Explicit initialization required by the existing Sony SDK.
+            h = new CameraHelper();
+        } catch (RuntimeException ignored) {
+            observer.lost("Could not initialize USB camera. Check the USB connection.");
+            return;
+        }
         helper = h;
-        selected = -1;
+        selected = null;
         stage = inspect(context);
         observer.waiting(stage);
         ICameraHelper.StateCallback callback = new ICameraHelper.StateCallback() {
-            private final AtomicBoolean firstFrame = new AtomicBoolean();
-            boolean current(UsbDevice d) { return helper == h && running && d.getDeviceId() == selected; }
+            private final AtomicBoolean frameQueued = new AtomicBoolean();
+            boolean owns() { return helper == h && running && attempt == session; }
+            boolean current(UsbDevice d) { return owns() && sameDevice(selected, d); }
             void unavailable(String message) {
-                ui.post(() -> { if (helper == h && running) observer.lost(message); });
+                if (!session.close()) return;
+                ui.post(() -> {
+                    synchronized (UsbCameraSource.this) {
+                        if (owns()) observer.lost(message);
+                    }
+                });
             }
             @Override public void onAttach(UsbDevice d) {
-                if (helper != h || !running || !videoCamera(d) || selected != -1) return;
-                UsbManager manager = context.getSystemService(UsbManager.class);
-                if (manager == null) return;
-                int count = 0;
-                for (UsbDevice candidate : manager.getDeviceList().values()) {
-                    if (videoCamera(candidate)) count++;
-                }
-                if (count != 1) {
-                    stage = inspect(context);
-                    observer.waiting(stage);
-                    return;
-                }
-                selected = d.getDeviceId();
-                stage = CameraProfile.forVendor(d.getVendorId()).label() + " USB video detected; waiting for USB permission/device open.";
-                ui.post(() -> { if (current(d)) observer.waiting(stage); });
-                h.selectDevice(d);
-            }
-            @Override public void onDeviceOpen(UsbDevice d, boolean first) {
-                if (!current(d)) return;
-                CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
-                stage = "USB device opened; requesting " + profile.width() + "×" + profile.height() + " at 30 fps MJPEG.";
-                observer.waiting(stage);
-                h.openCamera(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, profile.width(),
-                    profile.height(), StreamPolicy.FPS, Collections.singletonList(StreamPolicy.FPS)));
-            }
-            @Override public void onCameraOpen(UsbDevice d) {
-                if (!current(d)) return;
-                try {
-                    stage = "USB camera opened; waiting for actual MJPEG frames.";
-                    observer.waiting(stage);
-                    Size real = h.getPreviewSize();
-                    CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
-                    if (real == null || !profile.matches(real.width, real.height, real.fps)) {
-                        unavailable("USB camera did not negotiate the requested landscape MJPEG mode. Check camera USB settings.");
+                synchronized (UsbCameraSource.this) {
+                    if (!owns() || selected != null || !videoCamera(d)) return;
+                    UsbDevice live = soleVideoDevice();
+                    if (!sameDevice(d, live) || (retryDevice != null && !sameDevice(retryDevice, live))) {
+                        stage = inspect(context);
+                        observer.waiting(stage);
                         return;
                     }
-                    h.addSurface(sessionPipe, false);
-                    // Prove one actual USB frame. Remove the CPU-side callback after this;
-                    // subsequent video stays on the input surface.
-                    h.setFrameCallback(buffer -> {
-                        if (buffer == null || !buffer.hasRemaining() || !firstFrame.compareAndSet(false, true)) return;
-                        ui.post(() -> {
-                            if (!current(d)) return;
-                            h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW);
-                            observer.ready(profile.label() + " USB frame received: " + real.width + "×" + real.height + " at " + real.fps + " fps (negotiated); output 720p30.");
-                        });
-                    }, UVCCamera.PIXEL_FORMAT_RAW);
-                    h.startPreview();
-                } catch (RuntimeException ignored) {
-                    unavailable("USB preview setup failed. Reconnect the camera in USB Streaming or Webcam mode.");
+                    if (!session.select()) return;
+                    selected = live;
+                    stage = CameraProfile.forVendor(d.getVendorId()).label() + " USB video detected; waiting for USB permission/device open.";
+                    observer.waiting(stage);
+                    try { h.selectDevice(live); }
+                    catch (RuntimeException ignored) { unavailable("Could not request USB camera access. Reconnect and try again."); }
                 }
             }
-            @Override public void onCameraClose(UsbDevice d) { if (current(d)) unavailable("USB camera closed."); }
-            @Override public void onDeviceClose(UsbDevice d) { if (current(d)) unavailable("USB camera connection closed."); }
-            @Override public void onDetach(UsbDevice d) { if (current(d)) unavailable("USB camera unplugged."); }
-            @Override public void onCancel(UsbDevice d) { if (current(d)) unavailable("USB camera permission not granted."); }
+            @Override public void onDeviceOpen(UsbDevice d, boolean first) {
+                synchronized (UsbCameraSource.this) {
+                    if (!current(d)) return;
+                    if (!sameDevice(d, soleVideoDevice()) || !permitted(d)) {
+                        unavailable("USB camera connection or permission changed before video opened.");
+                        return;
+                    }
+                    if (!session.deviceOpened()) return;
+                    CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
+                    stage = "USB device opened; requesting " + profile.width() + "×" + profile.height() + " at 30 fps MJPEG.";
+                    observer.waiting(stage);
+                    try {
+                        h.openCamera(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, profile.width(),
+                            profile.height(), StreamPolicy.FPS, Collections.singletonList(StreamPolicy.FPS)));
+                    } catch (RuntimeException ignored) { unavailable("Could not open the camera in MJPEG mode."); }
+                }
+            }
+            @Override public void onCameraOpen(UsbDevice d) {
+                synchronized (UsbCameraSource.this) {
+                    if (!current(d)) return;
+                    if (!sameDevice(d, soleVideoDevice()) || !permitted(d)) {
+                        unavailable("USB camera connection or permission changed before the first frame.");
+                        return;
+                    }
+                    if (!session.cameraOpened()) return;
+                    try {
+                        stage = "USB camera opened; waiting for actual MJPEG frames.";
+                        observer.waiting(stage);
+                        Size real = h.getPreviewSize();
+                        CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
+                        if (real == null || !profile.matches(real.width, real.height, real.fps)) {
+                            unavailable("USB camera did not negotiate the requested landscape MJPEG mode. Check camera USB settings.");
+                            return;
+                        }
+                        h.addSurface(sessionPipe, false);
+                        // Prove one real frame only; the rest stays on the native input surface.
+                        h.setFrameCallback(buffer -> {
+                            if (buffer == null || !buffer.hasRemaining() || !frameQueued.compareAndSet(false, true)) return;
+                            ui.post(() -> {
+                                synchronized (UsbCameraSource.this) {
+                                    if (!current(d)) return;
+                                    if (!sameDevice(d, soleVideoDevice()) || !permitted(d)) {
+                                        unavailable("USB camera connection or permission changed before preview was ready.");
+                                        return;
+                                    }
+                                    if (!session.firstFrame()) return;
+                                    try { h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW); }
+                                    catch (RuntimeException ignored) { /* First-frame guard is already closed. */ }
+                                    observer.ready(profile.label() + " USB frame received: " + real.width + "×" + real.height + " at " + real.fps + " fps (negotiated); output 720p30.");
+                                }
+                            });
+                        }, UVCCamera.PIXEL_FORMAT_RAW);
+                        h.startPreview();
+                        ui.postDelayed(() -> retryPreview(d, false), FIRST_FRAME_RETRY_MS);
+                    } catch (RuntimeException ignored) {
+                        unavailable("USB preview setup failed. Reconnect the camera in USB Streaming or Webcam mode.");
+                    }
+                }
+            }
+            private boolean retryPreview(UsbDevice d, boolean openError) {
+                synchronized (UsbCameraSource.this) {
+                    if (!current(d) || frameQueued.get() || (!openError && !session.waitingForFrame())) return false;
+                    boolean same = sameDevice(d, soleVideoDevice());
+                    boolean granted = same && permitted(d);
+                    if (!same || !granted) {
+                        unavailable("USB camera or permission disappeared before the first frame. Check the cable, hub and camera USB mode.");
+                        return true;
+                    }
+                    if (!session.retry(openError, same, granted)) return false;
+                    helper = null; // Fence all old callbacks before native cleanup.
+                    selected = null;
+                    closeHelper(h, sessionPipe);
+                    beginAfterRelease(session, d);
+                    observer.waiting(stage);
+                    return true;
+                }
+            }
+            private void lostCurrent(UsbDevice d, String message) {
+                synchronized (UsbCameraSource.this) {
+                    if (current(d)) unavailable(message);
+                }
+            }
+            @Override public void onCameraClose(UsbDevice d) { lostCurrent(d, "USB camera closed."); }
+            @Override public void onDeviceClose(UsbDevice d) { lostCurrent(d, "USB camera connection closed."); }
+            @Override public void onDetach(UsbDevice d) { lostCurrent(d, "USB camera unplugged."); }
+            @Override public void onCancel(UsbDevice d) { lostCurrent(d, "USB camera permission not granted."); }
             @Override public void onError(UsbDevice d, CameraException e) {
-                if (current(d)) unavailable(stage + " USB library error code " + e.getCode() + ".");
+                synchronized (UsbCameraSource.this) {
+                    if (!current(d)) return;
+                    int code = e.getCode();
+                    if (code == CameraException.CAMERA_OPEN_ERROR_UNKNOWN || code == CameraException.CAMERA_OPEN_ERROR_BUSY) {
+                        if (retryPreview(d, true)) return;
+                        unavailable(code == CameraException.CAMERA_OPEN_ERROR_BUSY
+                            ? "USB camera is busy (code 2). Close any other camera app, reconnect the hub and try again."
+                            : "USB video was detected, but the camera would not open (code 1). Reconnect the hub and check camera USB Streaming or Webcam mode.");
+                    } else unavailable(stage + " USB camera error code " + code + ".");
+                }
             }
         };
-        h.setStateCallback(callback);
-        // The camera may already be attached before the library registers its callback.
-        // The bounded scan is only a fallback for missed attach events.
+        try { h.setStateCallback(callback); }
+        catch (RuntimeException ignored) {
+            observer.lost("Could not watch for the USB camera. Reconnect and try again.");
+            return;
+        }
+        // Fallback for an already-attached camera or a missed attach event.
         ui.post(new Runnable() {
             @Override public void run() {
-                if (helper != h || !running || selected != -1) return;
-                UsbManager manager = context.getSystemService(UsbManager.class);
-                if (manager != null) for (UsbDevice d : manager.getDeviceList().values()) callback.onAttach(d);
-                if (selected == -1) {
-                    stage = inspect(context);
-                    observer.waiting(stage);
-                    ui.postDelayed(this, 1000);
+                synchronized (UsbCameraSource.this) {
+                    if (helper != h || !running || selected != null) return;
+                    UsbDevice live = soleVideoDevice();
+                    if (live != null) callback.onAttach(live);
+                    if (selected == null) {
+                        stage = inspect(context);
+                        observer.waiting(stage);
+                        ui.postDelayed(this, 1000);
+                    }
                 }
             }
         });
     }
+
+    private static void closeHelper(CameraHelper h, Surface owned) {
+        if (h == null) return;
+        try { h.setStateCallback(null); } catch (RuntimeException ignored) {}
+        try { h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW); } catch (RuntimeException ignored) {}
+        if (owned != null) try { h.removeSurface(owned); } catch (RuntimeException ignored) {}
+        try { h.stopPreview(); } catch (RuntimeException ignored) {}
+        try { h.closeCamera(); } catch (RuntimeException ignored) {}
+        lastReleaseRequestedAt = SystemClock.uptimeMillis();
+        try { h.release(); } catch (RuntimeException ignored) {}
+    }
+
     @Override public synchronized void stop() {
         running = false;
-        selected = -1;
+        selected = null;
+        if (attempt != null) attempt.close();
+        attempt = null;
         CameraHelper h = helper; helper = null;
         Surface owned = pipe; pipe = null;
-        if (h != null) {
-            try { h.setStateCallback(null); } catch (RuntimeException ignored) {}
-            if (owned != null) try { h.removeSurface(owned); } catch (RuntimeException ignored) {}
-            try { h.release(); } catch (RuntimeException ignored) {}
-        }
+        closeHelper(h, owned);
         if (owned != null) owned.release();
     }
     @Override public void release() { stop(); }

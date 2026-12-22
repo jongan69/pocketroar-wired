@@ -44,6 +44,24 @@ public final class StudioWorkspaceDeviceTest {
         }
     }
 
+    @Test public void checkingUsbNeverMakesStudioReadyToBroadcast() {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
+            MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                ViewGroup content = activity.findViewById(android.R.id.content);
+                assertTrue(findAction(content, "Check USB connection").performClick());
+                TextView badge = activity.findViewById(R.id.monitor_state);
+                assertEquals("STANDBY", badge.getText().toString());
+                assertFalse(findAction(content, "Go live").isEnabled());
+            });
+        } finally {
+            inst.runOnMainSync(activity::finish);
+        }
+    }
+
     private static void assertAction(ViewGroup parent, String label, boolean enabled, MainActivity activity) {
         Button action = findAction(parent, label);
         assertNotNull(label, action);
