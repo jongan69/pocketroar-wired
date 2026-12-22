@@ -63,3 +63,20 @@ For a clean FLV capture and its matching, single-session `LAB_ABR` log, run `pyt
 Emergency-cadence experiment, same nominal relay and stress stimulus, FLV receiver: 5 sender video drops vs 737 fixed (~147× fewer), 69 sender audio drops vs 1,183 fixed (~17× fewer), 0 bytes remaining queue vs 3,004,886, peak 2,439,344 vs 3,557,311 bytes. The video cap reached 5 fps temporarily and recovered to 10 by the test end, with a requested target of 881,293 b/s. 571 H.264 frames and 3,087 AAC frames decoded cleanly; no non-increasing video or audio PTS/DTS; max video gap 1.406 s and audio gap 0.555 s (fixed 1.42 and 1.344 s respectively). This is a quality/latency trade-off in an intentionally extreme one-run synthetic scene, not a 100× runtime speedup, and audio continuity still fails a zero-drop goal. More realistic repeatable scene motion, earlier reserved audio headroom, prolonged link recovery and physical cameras remain to qualify.
 
 A second test-only fixture is `fixedConstrainedMovingScene` / `adaptiveConstrainedMovingScene`: a deterministic textured pan and two moving foreground objects, with spatial continuity rather than unrelated random frames. It is a controlled proxy for motion, not real-camera footage or a claim of equivalent image quality. Both use the same one-minute link ladder and FLV receiver. The next bitrate policy adds a fast safety cap only after consecutive queue-pressure samples, reserving AAC plus protocol margin using observed delivered rate; recovery remains paced and capped by the chosen preset and upstream controller. Low-motion low measured throughput with an empty queue does not trigger the cap.
+
+Coherent moving-scene matched pair, 2026-12-22, same Moto and nominal 8/1.3/8 Mb/s relay, 66 one-second sender samples each (actual stable traffic 4.68 vs 4.64 MB, constrained traffic 4.56 vs 4.51 MB):
+
+| Metric | Fixed 3.5 Mb/s | Adaptive + early audio reserve |
+|---|---:|---:|
+| Sender video packet drops | 459 | 0 |
+| Sender audio packet drops | 730 | 0 |
+| Peak queue bytes | 2,413,482 | 567,360 |
+| Final queue bytes | 0 | 7,600 |
+| Receiver video packets | 1,466 | 919 |
+| Receiver AAC packets (muted fixture) | 2,420 | 3,154 |
+| Maximum video PTS gap | 1.375 s | 0.780 s |
+| Maximum audio PTS gap | 1.344 s | 0.024 s |
+| Non-increasing video/audio PTS or DTS | 0 | 0 |
+| Requested frame cap at end | 30 fps | 20 fps |
+
+Both FLV recordings decoded cleanly. Adaptive temporarily requested 5 fps and 800 kb/s; reduced video packet count reflects intentional pre-encode cadence reduction, not an improvement in total runtime or full-quality delivery. Peak queue fell ~76.5%, and no sender packets dropped in this single matched synthetic pair. The muted AAC fixture validates packet continuity, not real microphone acoustic quality. The 0.78 s video gap and incomplete frame-rate recovery remain improvement targets; repeat with real cameras/thermal/cellular conditions and meaningful motion before considering public activation. The stricter all-66-samples/same-publisher test guard was compiled after these runs; both runs actually recorded all 66 samples. Restored the existing combined recovery/quickstart/device-status debug APK after the temporary test.
