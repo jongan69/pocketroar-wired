@@ -74,6 +74,12 @@ public final class BridgeLabDeviceTest {
             assertEquals(1, lab.connected.get());
             assertTrue(stream.getStreamClient().getSentVideoFrames() > sent + 100);
             assertSame(bridge, stream.getVideoSource());
+            bridge.warmMarkerAfterRetirement();
+            await("fresh input after timeout", 3500, bridge, lab.failed,
+                () -> bridge.presented() == StableCameraCompositor.Phase.REPLACEMENT && bridge.phaseFrames() >= 3);
+            assertEquals(1, bridge.cutovers());
+            assertEquals(1, lab.connected.get());
+            assertSame(bridge, stream.getVideoSource());
         }
     }
 

@@ -140,6 +140,16 @@ final class StableCameraCompositor extends VideoSource {
         });
     }
 
+    void warmMarkerAfterRetirement() {
+        if (!fixtureMode) throw new IllegalStateException("Synthetic input is instrumentation only");
+        Worker current = worker;
+        if (current == null) throw new IllegalStateException("Bridge is not running");
+        current.handler.post(() -> {
+            if (worker == current && current.phase == Phase.SLATE && current.replacementTexture == null)
+                current.beginReplacement();
+        });
+    }
+
     void warmWithoutFrames(long timeoutMs) {
         if (!fixtureMode) throw new IllegalStateException("Empty input is instrumentation only");
         Worker current = worker;
@@ -282,10 +292,10 @@ final class StableCameraCompositor extends VideoSource {
                     @Override public void ready(String ignored) {
                         // RAW confirms a USB packet, not that the drawable input queue produced a frame.
                     }
-                    @Override public void lost(String ignored) {
-                        // UsbCameraSource delivers loss on this same worker handler.
+                    @Override public void lost(String status) {
+                        // Retire this input queue before the supervisor starts its next attempt.
                         if (worker == Worker.this && candidateEpoch == epoch)
-                            retireCandidate("USB candidate disconnected");
+                            retireCandidate(status);
                     }
                 }, expected);
                 usbCandidate = camera;
