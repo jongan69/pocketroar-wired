@@ -42,15 +42,23 @@ The original AAR's native binaries, resources and other Java classes remain
 byte-identical using `repack-direct-aar.py` on its compiled class directory.
 Use explicit `-PwiredDirectUvcAar=<candidate-aar>` and
 `-PwiredDirectUvcSha256=<verified-candidate-sha>` to build an isolated debug
-package; default build remains the original AAR. Direct mode is debug-only,
-private Wi-Fi lab only, not for public broadcast.
+package (`com.pocketroar.wired.perf`), with no release variant. The entire
+candidate APK, even with Direct UVC unchecked, is restricted to private-lab
+destinations because it links the experimental AAR. The standard build still
+uses the original AAR and is not affected by this fence. The candidate APK must
+be built with the private debug lab enabled.
 
 ## Next measurements
 
-- Compare stock versus direct mode on identical Sony and DJI scenes, 720p30
-  output, same bitrate and without overlays. Record actual device CPU/GPU
-  utilization, power and thermals, receiver frame PTS/loss, startup delay,
-  visual orientation/colors and A/V timing. Repeat with overlay and motion.
+- Run stock AAR (standard APK), candidate AAR with Direct UVC disabled, and
+  candidate AAR with Direct UVC enabled, on the same Moto, hub, firmware, bright
+  motion scene and Sony/DJI profiles, separately. Compare 720p30 at the same
+  fixed bitrate, ABR disabled, no overlays and same private receiver. Repeat at
+  least three short trials per mode (rotate order; similar battery and starting
+  thermal state), then a 20-minute sustained run per camera. Record p50/p95
+  first frame and end-to-end latency, CPU/GPU, thermal state, battery delta,
+  decoded/duplicate/dropped frames, timestamp monotonicity, resolution/colors/
+  orientation and A/V sync. Repeat with an overlay as a separate treatment.
 - Separately evaluate direct decode into a correctly sized pitched native target:
   720p RGB copy alone moves 110.6 MB/s and 1080p moves 248.8 MB/s at 30 fps
   (not measured memory bandwidth). JPEG parity was proven in an allocated
@@ -58,7 +66,9 @@ private Wi-Fi lab only, not for public broadcast.
   never post partial or stale pixels; keep current buffer path until the
   surface/error lifecycle is validated.
 - Gate promotion on measured improvement, matching visible quality and
-  camera disconnect, permission, teardown, reconnect and long-session behavior.
+  camera disconnect, permission cancellation, repeated teardown/Stop, USB replug,
+  foreground exit and long-session behavior. A valid APK or an isolated decode
+  score is not proof of an end-to-end speedup or a safe live camera handoff.
 
 ### Scaled JPEG decode was slower on this handset
 

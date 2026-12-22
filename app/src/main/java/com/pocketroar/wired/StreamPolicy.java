@@ -14,8 +14,8 @@ final class StreamPolicy {
 
     private StreamPolicy() {}
 
-    static boolean sourceAllowed(Mode mode, boolean synthetic, boolean directLab, boolean debug) {
-        return (!synthetic && !directLab) || (debug && mode == Mode.LAB);
+    static boolean sourceAllowed(Mode mode, boolean synthetic, boolean performanceApk, boolean debug) {
+        return (!synthetic && !performanceApk) || (debug && mode == Mode.LAB);
     }
 
     static int bitrate(int preset) {

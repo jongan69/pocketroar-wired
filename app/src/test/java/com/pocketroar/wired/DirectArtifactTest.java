@@ -12,6 +12,11 @@ public final class DirectArtifactTest {
         assertEquals(BuildConfig.DIRECT_UVC_AVAILABLE,present);
     }
 
+    @Test public void alternativeArtifactUsesAnIsolatedDebugPackage() {
+        assertEquals(BuildConfig.DIRECT_UVC_AVAILABLE, BuildConfig.APPLICATION_ID.endsWith(".perf"));
+        if (BuildConfig.DIRECT_UVC_AVAILABLE) assertTrue(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
+    }
+
     @Test public void labSourcesNeverPublishToPublicDestinations() {
         for (StreamPolicy.Mode mode : StreamPolicy.Mode.values()) {
             assertTrue(StreamPolicy.sourceAllowed(mode,false,false,true));

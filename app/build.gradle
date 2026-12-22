@@ -1,11 +1,20 @@
 plugins { id 'com.android.application' }
 
-// Experimental artifact is supplied explicitly; stable default remains the
-// verified upstream AAR. The alternative debug build has isolated app data.
+// These defaults are disposable loopback fixtures, not provider credentials.
+// Override locally with WIRED_LAB_SERVER / WIRED_LAB_KEY (or Gradle properties).
+def debugFlag = providers.environmentVariable('WIRED_DEBUG_MODE').orElse(providers.gradleProperty('wiredDebugMode')).orElse('true').get()
+if (!(debugFlag in ['true','false'])) throw new GradleException('wiredDebugMode must be true or false')
+def labServer = providers.gradleProperty('wiredLabServer')
+    .orElse(providers.environmentVariable('WIRED_LAB_SERVER')).orElse('rtmp://127.0.0.1:19355/live').get()
+def labKey = providers.gradleProperty('wiredLabKey')
+    .orElse(providers.environmentVariable('WIRED_LAB_KEY')).orElse('wired-test').get()
+// The explicit alternative AAR is strictly a separate private engineering APK.
 def candidatePath = providers.gradleProperty('wiredDirectUvcAar').orNull
 def candidateDigest = providers.gradleProperty('wiredDirectUvcSha256').orNull
 if (candidatePath != null && !(candidateDigest ==~ /[0-9a-f]{64}/))
   throw new GradleException('An explicit SHA-256 is required for the direct UVC candidate')
+if (candidatePath != null && debugFlag != 'true')
+  throw new GradleException('The direct UVC candidate requires the private debug lab')
 def sonyUvc = candidatePath != null ? file(candidatePath) : file('libs/UVCAndroid-sony-bulk-patched.aar')
 def expectedSonyUvc = candidatePath != null ? candidateDigest : '4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9'
 android {
@@ -20,6 +29,9 @@ android {
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     manifestPlaceholders = [wiredAppLabel: 'PocketRoar Wired Lab']
     buildConfigField 'boolean', 'DIRECT_UVC_AVAILABLE', candidatePath != null ? 'true' : 'false'
+    buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
+    buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
+    buildConfigField 'String', 'WIRED_LAB_KEY', '""'
   }
   buildFeatures { buildConfig true }
   buildTypes {
@@ -28,6 +40,9 @@ android {
         applicationIdSuffix '.perf'
         manifestPlaceholders = [wiredAppLabel: 'PocketRoar Wired Perf Lab']
       }
+      buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
+      buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
+      buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
     }
   }
   compileOptions {
@@ -36,7 +51,6 @@ android {
   }
 }
 androidComponents {
-  // The candidate is an isolated engineering APK, never a release artifact.
   beforeVariants(selector().withBuildType('release')) { variant ->
     if (candidatePath != null) variant.enable = false
   }

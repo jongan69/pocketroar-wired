@@ -84,3 +84,20 @@ DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrai
 ### TikTok LIVE eligibility
 
 TikTok LIVE support is experimental and requires an official external encoder server URL and key from an eligible account. Normal LIVE access alone does not imply external encoder access. No TikTok playback has been verified. See the [research notes and related projects](docs/TIKTOK_LIVE_SPIKE.md).
+
+### One-press private testing
+
+Debug builds use the committed `wiredDebugMode=true` Gradle switch; set it
+to false with `WIRED_DEBUG_MODE=false` or `-PwiredDebugMode=false` to hide all test-only controls. Release
+variants always disable these controls and contain empty lab defaults. Debug
+only: set `WIRED_LAB_SERVER` and `WIRED_LAB_KEY` locally before building
+(or use `-PwiredLabServer=...` / `-PwiredLabKey=...`). The committed defaults
+are a loopback URL and non-secret fixture key, never production credentials.
+
+Choose **Private Wi-Fi lab** to prefill a valid private receiver. **Connect &
+start private test** explicitly prepares the selected camera, waits for a real
+frame, and starts only that private ingest. Synthetic test patterns are
+permitted solely in this lab. Ordinary Connect source remains preview-only;
+changing destinations, leaving the app, or Stop cancels pending quick-start.
+
+A private-lab adaptive bitrate experiment is being evaluated against throttled Wi-Fi links. It treats the quality preset as a ceiling, preserves the audio and video session, and responds to send-queue congestion rather than simply treating low measured bitrate as a bad connection. See [field qualification](docs/FIELD_TEST.md#adaptive-bitrate-experiment). Public streams retain fixed bitrate until network and device qualification is complete.

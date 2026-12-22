@@ -15,3 +15,6 @@ local.properties
 *.flv
 *.pcap
 .DS_Store
+
+__pycache__/
+*.pyc

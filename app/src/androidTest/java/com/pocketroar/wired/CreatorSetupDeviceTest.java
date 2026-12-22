@@ -14,6 +14,7 @@ import static org.junit.Assert.*;
 /** Device-only creator setup smoke; never opens the dashboard or starts a stream. */
 public final class CreatorSetupDeviceTest {
     @Test public void experimentalDestinationDoesNotReuseAnotherPlatformsCredentials() {
+        org.junit.Assume.assumeFalse(BuildConfig.DIRECT_UVC_AVAILABLE);
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

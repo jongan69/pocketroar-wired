@@ -1,0 +1,6 @@
+<resources>
+    <item type="id" name="device_status" />
+    <item type="id" name="monitor_state" />
+    <item type="id" name="camera_monitor" />
+    <item type="id" name="studio_settings" />
+</resources>
