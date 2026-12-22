@@ -24,6 +24,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
 import com.pedro.common.ConnectChecker;
+import com.pedro.common.StreamingStatsReport;
 import com.pedro.common.VideoCodec;
 import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.video.VideoSource;
@@ -49,7 +50,10 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality;
-    private CheckBox pattern;
+    private CheckBox pattern, adaptive;
+    private AdaptiveVideoBitrate controller;
+    private int configuredBitrate, appliedBitrate;
+    private long queueBytes;
     private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
     private long reportedBitrate;
     private static final int PERMS = 72;
@@ -155,6 +159,10 @@ public final class MainActivity extends Activity {
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
+        adaptive = new CheckBox(this);
+        adaptive.setText("Adaptive bitrate (private lab experiment)");
+        adaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(adaptive);
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
         options.addView(section("GRAPHICS"));
         options.addView(overlay);
@@ -331,6 +339,7 @@ public final class MainActivity extends Activity {
         quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
+        adaptive.setEnabled(idle);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
@@ -381,6 +390,7 @@ public final class MainActivity extends Activity {
             s.getStreamClient().setTlsHostVerification(true); // RTMPS must verify certificate hostname.
             s.getStreamClient().setReTries(0);
             int b = StreamPolicy.bitrate(quality.getSelectedItemPosition());
+            configuredBitrate = b;
             if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0)
                 || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
                 reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
@@ -449,6 +459,10 @@ public final class MainActivity extends Activity {
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
+        queueBytes = 0;
+        appliedBitrate = configuredBitrate;
+        controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
+            ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         put("Connecting. Not live yet.");
         controls();
         try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
@@ -481,6 +495,22 @@ public final class MainActivity extends Activity {
                 ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
             }
             @Override public void onNewBitrate(long bitrate) { ui.post(() -> { if (g == generation) reportedBitrate = bitrate; }); }
+            @Override public void onStreamingStats(StreamingStatsReport report) {
+                ui.post(() -> {
+                    if (g != generation || state != State.PUBLISHING || engine == null) return;
+                    queueBytes = report.getQueueBytesOut();
+                    if (controller == null) return;
+                    int next = controller.update(report);
+                    if (next == appliedBitrate) return;
+                    try {
+                        engine.setVideoBitrateOnFly(next);
+                        appliedBitrate = next;
+                    } catch (RuntimeException ignored) {
+                        controller = null;
+                        put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
+                    }
+                });
+            }
             @Override public void onDisconnect() {
                 ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
             }
@@ -503,13 +533,15 @@ public final class MainActivity extends Activity {
             put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
         stats.setText("Video packets: " + sent + " · Dropped: " + client.getDroppedVideoFrames()
-            + " · Up: " + (reportedBitrate/1000) + " kb/s");
+            + " · Up: " + (reportedBitrate/1000) + " kb/s"
+            + " · Target: " + (appliedBitrate/1000) + " kb/s · Queue: " + (queueBytes/1024) + " KiB");
         ui.postDelayed(() -> readMetrics(g),1000);
     }
     private void reset(String message) {
         ++generation; // Late callbacks cannot revive a previous stream.
         RtmpStream old = engine;
         engine = null;
+        controller = null;
         state = State.STOPPED;
         activeSynthetic = false;
         pendingLabStart = false;

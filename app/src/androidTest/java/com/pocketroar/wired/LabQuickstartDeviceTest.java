@@ -14,7 +14,9 @@ import static org.junit.Assert.*;
 
 /** Private lab quickstart; synthetic source keeps microphone muted. */
 public final class LabQuickstartDeviceTest {
-    @Test public void prefillAndOnePressStartAfterFrame() {
+    @Test public void prefillAndOnePressStartAfterFrame() { runQuickstart(false); }
+    @Test public void adaptiveLowMotionStreamKeepsPreset() { runQuickstart(true); }
+    private void runQuickstart(boolean useAdaptive) {
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
         assertNotNull(LabDefaults.validated(true,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY));
@@ -24,7 +26,10 @@ public final class LabQuickstartDeviceTest {
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 for(View v:views(a))if(v instanceof Spinner s&&s.getCount()==4&&"Kick".equals(s.getItemAtPosition(0)))s.setSelection(2);
-                for(View v:views(a))if(v instanceof CheckBox c&&c.getText().toString().contains("Synthetic video"))c.setChecked(true);
+                for(View v:views(a))if(v instanceof CheckBox c) {
+                    if(c.getText().toString().contains("Synthetic video")) c.setChecked(true);
+                    if(c.getText().toString().contains("Adaptive bitrate")) c.setChecked(useAdaptive);
+                }
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
@@ -45,7 +50,10 @@ public final class LabQuickstartDeviceTest {
                 if(!received[0])SystemClock.sleep(200);
             }
             assertTrue("One deliberate quick-start reaches private lab publish with video",received[0]);
-            SystemClock.sleep(1200);
+            SystemClock.sleep(useAdaptive ? 6000 : 1200);
+            if (useAdaptive) inst.runOnMainSync(() -> assertTrue("Low-motion uncongested link keeps configured 3.5 Mb/s video target",
+                views(a).stream().filter(TextView.class::isInstance).map(v->((TextView)v).getText().toString())
+                    .anyMatch(t->t.contains("Target: 3500 kb/s"))));
             inst.runOnMainSync(() -> button(a,"Stop").performClick());
         }finally{inst.runOnMainSync(a::finish);}
     }
