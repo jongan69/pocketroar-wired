@@ -20,4 +20,4 @@ The original PocketRoar's `KickPlatformAdapter.prepareSession` already validates
 
 ## Public project packaging
 
-The verified Kick replay is a short owner-controlled source for a demo: [1:34 test VOD for private release review](https://kick.com/jonngan/videos/01a29c82-26a8-7e32-b85a-3de7c120dbce). It may show a private room; do not use it as a public banner or embed until Jon reviews the exact clip. The VOD is not copied to Git. Use the link in the private release checklist and stage a clean, neutral clip with no private surroundings or credential exposure for public review. No raw recordings, account identifiers, stream keys, or test files in Git history. Publication remains owner-approved after functional release gates and native component license/source review.
+A short, independently verified Kick test established live video playback. Raw recordings, channel identifiers, stream keys and private test material are excluded from the public-facing documentation. A clean neutral source clip can be prepared as a future demo after owner review. No release binary is qualified until native component license/source and reliability gates are closed.
