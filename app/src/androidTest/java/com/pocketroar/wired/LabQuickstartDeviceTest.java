@@ -59,9 +59,11 @@ public final class LabQuickstartDeviceTest {
             }
             assertTrue("One deliberate quick-start reaches private lab publish with video",received[0]);
             if(stress) {
+                RtmpStream[] session={null};
                 inst.runOnMainSync(()->{
                     RtmpStream engine=(RtmpStream)field(a,"engine");
                     assertTrue(((MicrophoneSource)engine.getAudioSource()).isMuted());
+                    session[0]=engine;
                     engine.changeVideoSource(new StressPatternSource(fixture==2));
                 });
                 long started=SystemClock.elapsedRealtime();int[] min={Integer.MAX_VALUE};int[] samples={0};
@@ -69,14 +71,16 @@ public final class LabQuickstartDeviceTest {
                     SystemClock.sleep(1000);
                     inst.runOnMainSync(()->{
                         RtmpStream engine=(RtmpStream)field(a,"engine");
-                        if(engine==null)return;
+                        assertSame("No restart or replacement during benchmark",session[0],engine);
+                        assertTrue("Publishing connection still active",engine.isStreaming());
+                        assertTrue(((MicrophoneSource)engine.getAudioSource()).isMuted());
                         int target=(int)field(a,"requestedBitrate");long queue=(long)field(a,"queueBytes");
                         min[0]=Math.min(min[0],target);samples[0]++;
                         var c=engine.getStreamClient();
                         System.out.println("LAB_ABR,"+(SystemClock.elapsedRealtime()-started)+","+target+","+queue+","+c.getSentVideoFrames()+","+c.getDroppedVideoFrames()+","+c.getDroppedAudioFrames()+","+field(a,"requestedFps"));
                     });
                 }
-                assertTrue("Collected live sender samples",samples[0]>20);
+                assertEquals("All 66 one-second samples came from the same active publisher",66,samples[0]);
                 if(useAdaptive)assertTrue("Constrained high-motion queue lowers target; scene adapts only if queue builds",(fixture==2 || min[0]<3_500_000) && min[0]>=AdaptiveVideoBitrate.MIN_VIDEO_BPS);
                 else assertEquals(3_500_000,min[0]);
             } else SystemClock.sleep(useAdaptive ? 6000 : 1200);
