@@ -18,6 +18,10 @@ jobs:
     # Explicitly opt in to a standard GitHub-hosted emulator. Never reserve a
     # Firebase/DDP physical device or consume Google cloud billing here.
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'portable-media-emulator')
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.device) || '["wiredApi34","wiredApi36"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -37,7 +41,7 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
       - name: Run only portable instrumentation
         env:
-          DEVICE_NAME: ${{ inputs.device || 'wiredApi34' }}
+          DEVICE_NAME: ${{ matrix.device }}
         run: |
           case "$DEVICE_NAME" in wiredApi34|wiredApi36) ;; *) exit 2;; esac
           ./gradlew --no-daemon ":app:${DEVICE_NAME}DebugAndroidTest" \
@@ -48,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: portable-media-test-reports
+          name: portable-media-test-reports-${{ matrix.device }}
           path: |
             app/build/reports/androidTests/managedDevice/**
             app/build/outputs/androidTest-results/managedDevice/**/*.xml

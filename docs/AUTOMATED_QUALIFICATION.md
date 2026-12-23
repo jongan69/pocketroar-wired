@@ -51,8 +51,10 @@ image locally. It verifies the current shipping AAR SHA separately; it does
 not rebuild that AAR or prove native binary-to-source equivalence on-device.
 The sanitizer build passes exact full-frame bytes across 16 KiB transfers
 and EOI split, premature UVC EOF, malformed short/zero payloads, reset and
-PROBE/COMMIT control results. Three reproduced deficiencies remain: reaching
-the frame cap can publish a JPEG without EOI, splitting SOI between transfers
+PROBE/COMMIT control results. Four reproduced deficiencies remain (see
+[manufacturer and UVC conformance](CAMERA_USB_CONFORMANCE.md)): a second UVC
+payload header within one JPEG is included in the image bytes; reaching the
+frame cap can publish a JPEG without EOI, splitting SOI between transfers
 loses the frame, and failed PROBE SET/GET results can falsely return success
 on unchanged control data. Baseline characterization only treats these exact
 documented defects as expected; the normal release gate remains failed.

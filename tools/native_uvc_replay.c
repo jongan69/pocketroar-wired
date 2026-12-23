@@ -121,6 +121,17 @@ int main(int argc,char **argv) {
     positive("malformed short header and zero-byte transfers emit no frame",published_count==0 && stream.got_bytes==0);
     start_frame(jpeg,size,UVC_STREAM_EOH);
     positive("valid frame after ignored payloads is exact",exact(jpeg,size));
+    reset(size+32);
+    size_t split=(size_t)size/2;
+    start_frame(jpeg,split,UVC_STREAM_EOH);
+    start_frame(jpeg+split,size-split,UVC_STREAM_EOH|UVC_STREAM_EOF);
+    /* Two proper UVC payload transfers in one standard MJPEG video sample.
+     * Sony raw continuation is a different framing case. */
+    gap("second standard UVC payload header contaminates JPEG bytes",
+        published_count==1 && published_size==(size_t)size+2 &&
+        memcmp(published,jpeg,split)==0 && published[split]==2 &&
+        published[split+1]==(UVC_STREAM_EOH|UVC_STREAM_EOF) &&
+        memcmp(published+split+2,jpeg+split,size-split)==0);
     reset(size-2);
     start_frame(jpeg,size-2,UVC_STREAM_EOH);
     gap("frame cap publishes truncated MJPEG without EOI",published_count==1 && published_size==(size_t)size-2);
