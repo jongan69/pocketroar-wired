@@ -1,0 +1,56 @@
+name: Portable Android media lab
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Local build-managed emulator (no Google device farm)
+        type: choice
+        default: wiredApi34
+        options:
+          - wiredApi34
+          - wiredApi36
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+permissions:
+  contents: read
+jobs:
+  managed-emulator:
+    # Explicitly opt in to a standard GitHub-hosted emulator. Never reserve a
+    # Firebase/DDP physical device or consume Google cloud billing here.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'portable-media-emulator')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - name: Verify local KVM
+        run: |
+          test -c /dev/kvm || { echo "No KVM; portable emulator not qualified"; exit 1; }
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Run only portable instrumentation
+        env:
+          DEVICE_NAME: ${{ inputs.device || 'wiredApi34' }}
+        run: |
+          case "$DEVICE_NAME" in wiredApi34|wiredApi36) ;; *) exit 2;; esac
+          ./gradlew --no-daemon ":app:${DEVICE_NAME}DebugAndroidTest" \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            -Pandroid.testInstrumentationRunnerArguments.annotation=com.pocketroar.wired.PortableMediaLab \
+            -PwiredDebugMode=true -PwiredLabServer=rtmp://127.0.0.1:19355/live -PwiredLabKey=wired-test
+      - name: Retain synthetic test reports only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: portable-media-test-reports
+          path: |
+            app/build/reports/androidTests/managedDevice/**
+            app/build/outputs/androidTest-results/managedDevice/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7

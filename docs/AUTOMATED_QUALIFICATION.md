@@ -58,3 +58,7 @@ on unchanged control data. Baseline characterization only treats these exact
 documented defects as expected; the normal release gate remains failed.
 This is not actual USB/libusb scheduling, descriptor enumeration, production
 callback synchronization or a certification of the camera.
+
+## Portable synthetic encoder check
+
+See [local managed emulators and optional cloud testing](CLOUD_AND_EMULATOR_TESTING.md) for the test-only device-local synthetic recording/decoder lane. It needs no camera, host ADB reverse, platform account, or Google Cloud billing, and does not replace native UVC or physical USB/streaming qualification.

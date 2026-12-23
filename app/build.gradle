@@ -28,6 +28,25 @@ android {
     androidTest.java.srcDir "src/srtLab/java"
   }
 
+  // Local-only virtual devices; no Firebase project or billing. Provisioned
+  // only when the explicit managed-device test task is invoked.
+  testOptions {
+    managedDevices {
+      localDevices {
+        wiredApi34 {
+          device = 'Pixel 2'
+          apiLevel = 34
+          systemImageSource = 'aosp'
+        }
+        wiredApi36 {
+          device = 'Pixel 2'
+          apiLevel = 36
+          systemImageSource = 'aosp'
+        }
+      }
+    }
+  }
+
   buildFeatures { buildConfig true }
   buildTypes {
     debug {
