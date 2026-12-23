@@ -10,6 +10,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 
+from play_symbol_inventory import inventory as symbol_inventory
+
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 EXPECTED_ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
 PAGE = 16384
@@ -216,7 +218,8 @@ def main():
         gate_approved(gate,manifest,args.expected_version_code)
     print(json.dumps({"manifest":manifest,"aab":a,"apk":apk,"aabSha256":sha256(args.aab.read_bytes()),
                       "bundleRequests16KB":True,"apkZipalign16KB":True,"storeReadyGateChecked":args.require_store_ready,
-                      "releaseGateReady":gate.get("ready") is True,"unsigned":True},sort_keys=True))
+                      "releaseGateReady":gate.get("ready") is True,"unsigned":True,
+                      "crashDiagnostics":symbol_inventory(args.aab)},sort_keys=True))
 
 if __name__ == "__main__":
     main()
