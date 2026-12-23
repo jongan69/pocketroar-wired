@@ -1,0 +1,42 @@
+name: Qualify immutable Play release tag (no distribution)
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  qualification:
+    uses: ./.github/workflows/release-test-gates.yml
+  unsigned-release-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PLAY_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Verify approved release source and immutable unsigned package
+        run: |
+          set -euo pipefail
+          PLAY_VERSION_CODE=$(python3 - <<'PY'
+          import re,pathlib
+          codes=re.findall(r'\bversionCode\s+(\d+)',pathlib.Path('app/build.gradle').read_text())
+          assert len(codes)==1
+          print(codes[0])
+          PY
+          )
+          export PLAY_VERSION_CODE
+          bash tools/build_play_package.sh --require-store-ready
+          python3 tools/play_release_identity.py --operation internal-draft --tag "$PLAY_TAG" \
+            --commit "$GITHUB_SHA" --version-code "$PLAY_VERSION_CODE" --require-head \
+            --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json" --ci-run-id "$GITHUB_RUN_ID"
+      # No binary artifacts, credentials, environment access, signing or upload.

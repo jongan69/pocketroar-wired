@@ -1,0 +1,160 @@
+name: Owner Play testing or update promotion
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Exact target action (first production publication is Console-only)
+        type: choice
+        required: true
+        options: [internal-draft, internal-activate, closed-promote, production-start, production-increase, production-complete, production-halt]
+      mode:
+        description: Observe state digest; apply only after approval
+        type: choice
+        required: true
+        options: [observe, apply]
+        default: observe
+      release_tag:
+        description: Qualified version tag vX.Y.Z
+        type: string
+        required: true
+      source_commit:
+        description: Exact qualified candidate SHA
+        type: string
+        required: true
+      version_code:
+        description: Exact candidate version code
+        type: string
+        required: true
+      signed_bundle_sha256:
+        description: Verified uploaded bundle digest (apply only)
+        type: string
+        default: ''
+      previous_version_code:
+        description: Exact previous completed version (0 for empty test track)
+        type: string
+        default: '0'
+      expected_bps:
+        description: Current rollout basis points (0 for test or initial production update)
+        type: string
+        default: '0'
+      next_bps:
+        description: Approved next rollout basis points (0 test, 500/1000/2500/5000/10000 production)
+        type: string
+        default: '0'
+      target_digest:
+        description: Exact observed target track SHA256 (apply only)
+        type: string
+        default: ''
+      console_exclusive:
+        description: Owner confirms no concurrent Console/API edit or unrelated pending change
+        type: boolean
+        required: true
+      confirmation:
+        description: OBSERVE_OPERATION_VERSION or AUTHORIZE_OPERATION_VERSION (operation uppercase underscores)
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: pocketroar-play-account-edit
+  cancel-in-progress: false
+env:
+  PLAY_OPERATION: ${{ inputs.operation }}
+  PLAY_MODE: ${{ inputs.mode }}
+  PLAY_TAG: ${{ inputs.release_tag }}
+  PLAY_SOURCE_COMMIT: ${{ inputs.source_commit }}
+  PLAY_VERSION_CODE: ${{ inputs.version_code }}
+  PLAY_SIGNED_SHA: ${{ inputs.signed_bundle_sha256 }}
+  PLAY_PREVIOUS_VERSION: ${{ inputs.previous_version_code }}
+  PLAY_EXPECTED_BPS: ${{ inputs.expected_bps }}
+  PLAY_NEXT_BPS: ${{ inputs.next_bps }}
+  PLAY_TARGET_DIGEST: ${{ inputs.target_digest }}
+  PLAY_CONSOLE_EXCLUSIVE_CONFIRMED: ${{ inputs.console_exclusive }}
+  PLAY_CONFIRMATION: ${{ inputs.confirmation }}
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jongan69/pocketroar-wired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact candidate, bootstrap and successful tag CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/run_play_promotion.sh preflight
+  testing:
+    needs: preflight
+    if: ${{ !startsWith(inputs.operation, 'production-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: google-play-testing
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_PROMOTION_ENABLED: ${{ vars.PLAY_PROMOTION_ENABLED }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reject unqualified owner operation before authentication
+        run: |
+          set -euo pipefail
+          [[ "$PLAY_PROMOTION_ENABLED" == true && "$GITHUB_REF" == refs/heads/main ]]
+          python3 tools/play_release_identity.py --operation "$PLAY_OPERATION" --tag "$PLAY_TAG" --commit "$PLAY_SOURCE_COMMIT" --version-code "$PLAY_VERSION_CODE"
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Owner-controlled exact Play state operation
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: bash tools/run_play_promotion.sh
+  production:
+    needs: preflight
+    if: startsWith(inputs.operation, 'production-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: google-play-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_PROMOTION_ENABLED: ${{ vars.PLAY_PROMOTION_ENABLED }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reject unqualified owner operation before authentication
+        run: |
+          set -euo pipefail
+          [[ "$PLAY_PROMOTION_ENABLED" == true && "$GITHUB_REF" == refs/heads/main ]]
+          python3 tools/play_release_identity.py --operation "$PLAY_OPERATION" --tag "$PLAY_TAG" --commit "$PLAY_SOURCE_COMMIT" --version-code "$PLAY_VERSION_CODE"
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Owner-controlled exact Play state operation
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: bash tools/run_play_promotion.sh

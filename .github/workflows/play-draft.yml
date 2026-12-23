@@ -2,6 +2,22 @@ name: Prepare Google Play internal draft (owner review required)
 on:
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Exact qualified version tag (vX.Y.Z)
+        required: true
+        type: string
+      previous_version_code:
+        description: Existing completed internal version (0 only if empty)
+        required: true
+        type: string
+      expected_target_digest:
+        description: Exact observed internal track state SHA256
+        required: true
+        type: string
+      console_exclusive:
+        description: Confirm no pending Console edits or concurrent API changes
+        required: true
+        type: boolean
       expected_commit:
         description: Exact reviewed main commit SHA
         required: true
@@ -17,14 +33,21 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pocketroar-play-internal-draft
+  group: pocketroar-play-account-edit
   cancel-in-progress: false
 jobs:
   preflight:
     if: github.ref == 'refs/heads/main' && github.repository == 'jongan69/pocketroar-wired'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     env:
+      PLAY_TAG: ${{ inputs.release_tag }}
+      PLAY_PREVIOUS_VERSION: ${{ inputs.previous_version_code }}
+      PLAY_EXPECTED_TARGET_DIGEST: ${{ inputs.expected_target_digest }}
+      PLAY_CONSOLE_EXCLUSIVE_CONFIRMED: ${{ inputs.console_exclusive }}
       EXPECTED_COMMIT: ${{ inputs.expected_commit }}
       PLAY_VERSION_CODE: ${{ inputs.version_code }}
       PLAY_CONFIRMATION: ${{ inputs.confirmation }}
@@ -32,21 +55,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Reject lab/unapproved source before environment or credentials
         run: |
           set -euo pipefail
           [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ "$PLAY_CONFIRMATION" == PREPARE_INTERNAL_DRAFT_ONLY && "$PLAY_VERSION_CODE" =~ ^[0-9]+$ ]]
-          PYTHONPATH=tools python3 - <<'PY'
-          import os,json,re,pathlib,xml.etree.ElementTree as ET
-          from verify_play_package import gate_approved,ANDROID
-          root=pathlib.Path('.')
-          gradle=(root/'app/build.gradle').read_text()
-          code=int(re.search(r'\bversionCode\s+(\d+)',gradle)[1])
-          name=re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]",gradle)[1]
-          label=ET.parse(root/'app/src/main/AndroidManifest.xml').getroot().find('application').get(ANDROID+'label')
-          gate_approved(json.loads((root/'docs/play-release-gate.json').read_text()),{'versionCode':code,'versionName':name,'label':label},int(os.environ['PLAY_VERSION_CODE']))
-          PY
+          [[ "$PLAY_CONSOLE_EXCLUSIVE_CONFIRMED" == true && "$PLAY_PREVIOUS_VERSION" =~ ^[0-9]+$ && "$PLAY_EXPECTED_TARGET_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          python3 tools/play_release_identity.py --operation internal-draft --tag "$PLAY_TAG" --commit "$EXPECTED_COMMIT" --version-code "$PLAY_VERSION_CODE" --require-head
+      - name: Verify successful exact tag qualification run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/verify_release_tag_ci.py --tag "$PLAY_TAG" --commit "$EXPECTED_COMMIT"
   prepare-draft:
     needs: preflight
     runs-on: ubuntu-latest
@@ -58,18 +78,24 @@ jobs:
     env:
       PLAY_DRAFT_UPLOAD_ENABLED: ${{ vars.PLAY_DRAFT_UPLOAD_ENABLED }}
       PLAY_VERSION_CODE: ${{ inputs.version_code }}
+      PLAY_TAG: ${{ inputs.release_tag }}
+      PLAY_PREVIOUS_VERSION: ${{ inputs.previous_version_code }}
+      PLAY_EXPECTED_TARGET_DIGEST: ${{ inputs.expected_target_digest }}
+      PLAY_CONSOLE_EXCLUSIVE_CONFIRMED: ${{ inputs.console_exclusive }}
       EXPECTED_COMMIT: ${{ inputs.expected_commit }}
       PLAY_CONFIRMATION: ${{ inputs.confirmation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Fail closed unless exact protected owner environment is enabled
         run: |
           set -euo pipefail
           [[ "$PLAY_DRAFT_UPLOAD_ENABLED" == true && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$PLAY_CONFIRMATION" == PREPARE_INTERNAL_DRAFT_ONLY ]]
+          [[ "$PLAY_CONFIRMATION" == PREPARE_INTERNAL_DRAFT_ONLY && "$PLAY_CONSOLE_EXCLUSIVE_CONFIRMED" == true ]]
+          python3 tools/play_release_identity.py --operation internal-draft --tag "$PLAY_TAG" --commit "$EXPECTED_COMMIT" --version-code "$PLAY_VERSION_CODE" --require-head
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
@@ -107,7 +133,9 @@ jobs:
           python3 tools/play_draft.py --bundle "$RUNNER_TEMP/pocketroar-signed-release.aab" \
             --gate docs/play-release-gate.json --manifest-xml "$RUNNER_TEMP/pocketroar-signed-manifest.xml" \
             --version-code "$PLAY_VERSION_CODE" --expected-sha256 "$(cat "$RUNNER_TEMP/pocketroar-signed-aab.sha256")" \
-            --confirmation "$PLAY_CONFIRMATION"
+            --confirmation "$PLAY_CONFIRMATION" --tag "$PLAY_TAG" --commit "$EXPECTED_COMMIT" \
+            --previous-version-code "$PLAY_PREVIOUS_VERSION" --expected-target-digest "$PLAY_EXPECTED_TARGET_DIGEST" \
+            --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json" --ci-run-id "$GITHUB_RUN_ID"
       - name: Remove ephemeral signed bundle
         if: always()
         run: |
