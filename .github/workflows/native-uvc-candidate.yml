@@ -1,0 +1,44 @@
+name: Qualify pinned native UVC source candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-uvc-candidate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: jongan69/expo-sony-camera
+          ref: ac9055dafb6648352935dd08c62f9168abc3240a
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: python3 scripts/test-uvc-native-replay.py
+      - run: python3 scripts/test-uvc-native-replay.py --fixture-size 1920x1080
+      # Install only existing Android runner license-covered SDK components.
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+      - name: Compile candidate UVC source without replacing any shipped AAR
+        run: bash ./gradlew --no-daemon :libuvccamera:assembleRelease
+        working-directory: third_party/UVCAndroid
+      - name: Verify candidate ABI contents (never upload or install)
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          aar = pathlib.Path("third_party/UVCAndroid/libuvccamera/build/outputs/aar/libuvccamera-release.aar")
+          required = {"armeabi-v7a", "arm64-v8a", "x86", "x86_64"}
+          with zipfile.ZipFile(aar) as z:
+              abis = {p.split("/")[1] for p in z.namelist()
+                      if p.startswith("jni/") and p.endswith(".so")}
+          assert required <= abis, abis
+          print("Candidate build SHA-256:", hashlib.sha256(aar.read_bytes()).hexdigest())
+          print("Native ABIs:", sorted(abis))
+          PY
