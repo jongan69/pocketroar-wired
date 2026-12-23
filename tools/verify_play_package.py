@@ -98,6 +98,7 @@ def manifest_info(xml):
     require(m.get("package") == PACKAGE and a is not None and sdk is not None, "Unexpected app package/manifest")
     require(sdk.get(ANDROID + "targetSdkVersion") == "36" and sdk.get(ANDROID + "minSdkVersion") == "26", "Unexpected target/min SDK")
     require(a.get(ANDROID + "debuggable", "false") == "false", "Release manifest is debuggable")
+    require(a.get(ANDROID + "label") == "PocketRoar Wired", "Release launcher label differs from PocketRoar Wired")
     require(a.get(ANDROID + "allowBackup") == "false" and a.get(ANDROID + "usesCleartextTraffic") == "false", "Release backup/cleartext security changed")
     perms = {p.get(ANDROID + "name") for p in m.findall("uses-permission")}
     require(not perms & {"android.permission.MANAGE_EXTERNAL_STORAGE","android.permission.READ_EXTERNAL_STORAGE",
