@@ -1,5 +1,14 @@
 plugins { id 'com.android.application' }
 
+// Reproducible offline notices, no network or signing input during build.
+def bundledNotices = layout.buildDirectory.dir("generated/pocketroarNotices")
+def prepareNotices = tasks.register("prepareBundledNotices", Sync) {
+  into(bundledNotices)
+  from(rootProject.file("licenses")) { into("legal/licenses") }
+  from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
+  from(rootProject.file("LICENSE")) { into("legal") }
+}
+
 // These defaults are disposable loopback fixtures, not provider credentials.
 // Override locally with WIRED_LAB_SERVER / WIRED_LAB_KEY (or Gradle properties).
 def debugFlag = providers.environmentVariable('WIRED_DEBUG_MODE').orElse(providers.gradleProperty('wiredDebugMode')).orElse('true').get()
@@ -24,12 +33,21 @@ android {
   }
   // Shared by the host and device tests only; never packaged in the app.
   sourceSets {
+    main.assets.srcDir bundledNotices
     test.java.srcDir "src/srtLab/java"
     androidTest.java.srcDir "src/srtLab/java"
   }
 
   buildFeatures { buildConfig true }
   buildTypes {
+    // Always unsigned until the protected Play draft job signs the exact
+    // verified AAB. Lab overrides can never enter the release variant.
+    release {
+      debuggable false
+      buildConfigField 'boolean','WIRED_DEBUG_MODE','false'
+      buildConfigField 'String','WIRED_LAB_SERVER','""'
+      buildConfigField 'String','WIRED_LAB_KEY','""'
+    }
     debug {
       buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
       buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
@@ -64,4 +82,4 @@ tasks.register('verifySonyUvc') {
     if (actual != expectedSonyUvc) throw new GradleException('Sony UVC artifact checksum mismatch')
   }
 }
-tasks.named('preBuild').configure { dependsOn('verifySonyUvc') }
+tasks.named('preBuild').configure { dependsOn('verifySonyUvc', prepareNotices) }

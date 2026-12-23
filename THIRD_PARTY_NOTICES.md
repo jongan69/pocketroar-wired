@@ -12,7 +12,10 @@ The Android engineering build reuses the Sony-specific modified UVCAndroid binar
 | libjpeg-turbo | [License bundle](licenses/libjpeg-turbo/LICENSE.md), [IJG README](licenses/libjpeg-turbo/README.ijg) |
 | libyuv | [BSD-style](licenses/libyuv-LICENSE.txt), [patent grant](licenses/libyuv-PATENTS.txt) (official upstream) |
 | RapidJSON | [MIT and bundled notices](licenses/rapidjson-MIT.txt) |
+| Hutool Core 5.8.35 | [Mulan PSL v2](licenses/Hutool-Mulan-PSL-2.0.txt), [exact upstream source](https://github.com/dromara/hutool/tree/ced8bf817ab4448e9b1162af6ce697cef8640827) |
 
 This software is based in part on the work of the Independent JPEG Group. No third-party contributor endorses PocketRoar. Do not infer physical certification for the new handset from the upstream Samsung test.
 
 No portions of either competing Android app were copied. Brand and platform names describe compatibility only.
+
+The application build includes these original notices and license files in its legal assets. This is necessary but does not constitute a complete binary-license audit: review the resolved runtime graph and corresponding source/relink requirements before release.

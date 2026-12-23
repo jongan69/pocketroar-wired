@@ -1,0 +1,29 @@
+name: Verify Play package (unsigned)
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: play-package-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unsigned-aab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - run: python3 -m unittest discover -s tools -p 'test_play_*.py' -v
+      - run: bash tools/build_play_package.sh
+      # Public repository: no binary artifacts are uploaded or distributed.

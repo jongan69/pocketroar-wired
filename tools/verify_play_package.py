@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Verify exact unsigned release package; no signing or publication."""
+import argparse
+import hashlib
+import json
+import pathlib
+import re
+import struct
+import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+EXPECTED_ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
+PAGE = 16384
+PACKAGE = "com.pocketroar.wired"
+REQUIRED_EVIDENCE = {"physical_camera_streaming", "camera_swap_audio_thermal", "official_platform_scope",
+                     "native_license_and_relink", "runtime_privacy_and_data_safety", "play_console_test_eligibility",
+                     "paid_listing_owner_approval", "exact_release_review"}
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+def elf_loads(data, abi):
+    require(len(data) >= 64 and data[:4] == b"\x7fELF" and data[5] == 1, "Invalid little-endian ELF")
+    cls, machine = EXPECTED_ABIS[abi]
+    require(data[4] == cls and struct.unpack_from("<H", data, 18)[0] == machine, "Native ABI mismatch")
+    if cls == 2:
+        offset = struct.unpack_from("<Q", data, 32)[0]
+        size, count = struct.unpack_from("<HH", data, 54)
+        minimum = 56
+    else:
+        offset = struct.unpack_from("<I", data, 28)[0]
+        size, count = struct.unpack_from("<HH", data, 42)
+        minimum = 32
+    require(size >= minimum and count > 0 and offset + count * size <= len(data), "Invalid ELF program table")
+    aligns = []
+    for i in range(count):
+        p = offset + i * size
+        if struct.unpack_from("<I", data, p)[0] != 1:
+            continue
+        if cls == 2:
+            fileoff, vaddr = struct.unpack_from("<QQ", data, p + 8)
+            alignment = struct.unpack_from("<Q", data, p + 48)[0]
+        else:
+            fileoff, vaddr = struct.unpack_from("<II", data, p + 4)
+            alignment = struct.unpack_from("<I", data, p + 28)[0]
+        require(alignment >= PAGE and alignment & (alignment - 1) == 0 and
+                (fileoff - vaddr) % PAGE == 0, "Native PT_LOAD not 16 KB compatible")
+        aligns.append(alignment)
+    require(aligns, "Native ELF has no LOAD segment")
+    return min(aligns)
+
+def all_entries(z):
+    names = z.namelist()
+    require(len(names) == len(set(names)), "Duplicate ZIP entry")
+    require(all(not n.startswith("/") and ".." not in pathlib.PurePosixPath(n).parts for n in names), "Unsafe ZIP path")
+    return names
+
+def native_inventory(z, prefix):
+    found = {}
+    for n in all_entries(z):
+        if not n.endswith(".so"):
+            continue
+        require(n.startswith(prefix), "Unexpected native library outside standard module/ABI path")
+        parts = n[len(prefix):].split("/")
+        require(len(parts) == 2 and parts[0] in EXPECTED_ABIS, "Unknown native ABI")
+        found[(parts[0], parts[1])] = elf_loads(z.read(n), parts[0])
+    require(set(abi for abi, _ in found) == set(EXPECTED_ABIS), "Expected four supported native ABIs missing")
+    return found
+
+def inspect_zip(file, prefix, notices, expected_native, sentinel):
+    with zipfile.ZipFile(file) as z:
+        names = all_entries(z)
+        natives = native_inventory(z, prefix + "lib/")
+        require(set(expected_native).issubset(natives), "Pinned UVC native entries missing")
+        for name, body in notices.items():
+            location = prefix + "assets/legal/" + name
+            require(location in names and z.read(location) == body, "Missing or changed packaged legal notice: " + name)
+        dex_paths = [name for name in names if re.fullmatch(re.escape(prefix) + (r"dex/classes\d*\.dex" if prefix else r"classes\d*\.dex"), name)]
+        require(dex_paths, "No compiled DEX files")
+        for n in dex_paths:
+            b = z.read(n)
+            require(not any(value.encode() in b for value in sentinel), "Lab fixture leaked into release DEX")
+        if prefix:
+            require(not any(re.fullmatch(r"META-INF/[^/]+\.(?:SF|RSA|DSA|EC)", n, re.I) for n in names), "CI AAB must remain unsigned")
+        return {"nativeEntries": len(natives), "abis": sorted({x[0] for x in natives}),
+                "minNativeAlignment": min(natives.values()), "legalFiles": len(notices), "dexFiles":len(dex_paths)}
+
+def manifest_info(xml):
+    m = ET.fromstring(xml)
+    a = m.find("application")
+    sdk = m.find("uses-sdk")
+    require(m.get("package") == PACKAGE and a is not None and sdk is not None, "Unexpected app package/manifest")
+    require(sdk.get(ANDROID + "targetSdkVersion") == "36" and sdk.get(ANDROID + "minSdkVersion") == "26", "Unexpected target/min SDK")
+    require(a.get(ANDROID + "debuggable", "false") == "false", "Release manifest is debuggable")
+    require(a.get(ANDROID + "allowBackup") == "false" and a.get(ANDROID + "usesCleartextTraffic") == "false", "Release backup/cleartext security changed")
+    perms = {p.get(ANDROID + "name") for p in m.findall("uses-permission")}
+    require(not perms & {"android.permission.MANAGE_EXTERNAL_STORAGE","android.permission.READ_EXTERNAL_STORAGE",
+                         "android.permission.WRITE_EXTERNAL_STORAGE","android.permission.QUERY_ALL_PACKAGES"}, "Unexpected high-risk manifest permission")
+    require({"android.permission.INTERNET","android.permission.CAMERA","android.permission.RECORD_AUDIO"} <= perms,
+            "Required camera/stream permissions changed")
+    require(any(x.get(ANDROID + "name") == "android.hardware.usb.host" and x.get(ANDROID + "required") == "true" for x in m.findall("uses-feature")), "USB host requirement missing")
+    code = m.get(ANDROID + "versionCode", "")
+    require(code.isdecimal() and int(code)>0, "Invalid release version code")
+    return {"package": PACKAGE, "versionCode": int(code), "versionName": m.get(ANDROID + "versionName", ""),
+            "label": a.get(ANDROID + "label", ""), "targetSdk": 36}
+
+def gate_approved(gate, manifest, expected_code):
+    require(isinstance(gate,dict) and gate.get("schemaVersion") == 1 and gate.get("ready") is True, "Release gate not approved")
+    require(manifest["versionCode"] == expected_code == gate.get("versionCode") and expected_code >= 2, "Approved version code mismatch; lab must not ship")
+    name = manifest["versionName"]
+    require(name == gate.get("versionName") and re.fullmatch(r"\d+\.\d+\.\d+", name), "Lab/pre-release version cannot ship")
+    require(manifest["label"] == "PocketRoar Wired", "Final Play label not qualified")
+    evidence = gate.get("evidence", {})
+    require(isinstance(evidence,dict) and set(evidence) == REQUIRED_EVIDENCE and
+            all(isinstance(v,dict) and v.get("passed") is True and isinstance(v.get("reference"),str) and v["reference"].strip()
+                for v in evidence.values()), "Missing explicit release evidence")
+    require(gate.get("priceUsdCents") == 999, "Approved paid SKU mismatch")
+    require(isinstance(gate.get("ownerApprovalReference"),str) and gate["ownerApprovalReference"].strip(),
+            "Exact owner review reference required")
+
+def run(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--aab", type=pathlib.Path, required=True)
+    p.add_argument("--apk", type=pathlib.Path, required=True)
+    p.add_argument("--buildconfig", type=pathlib.Path, required=True)
+    p.add_argument("--bundletool", type=pathlib.Path, required=True)
+    p.add_argument("--zipalign", type=pathlib.Path, required=True)
+    p.add_argument("--repo-root", type=pathlib.Path, default=pathlib.Path("."))
+    p.add_argument("--expected-version-code", type=int)
+    p.add_argument("--require-store-ready", action="store_true")
+    args = p.parse_args()
+    root = args.repo_root
+    cfg = args.buildconfig.read_text()
+    require(re.search(r"\bWIRED_DEBUG_MODE\s*=\s*false\s*;", cfg) and
+            all(re.search(r"\b" + field + r'\s*=\s*""\s*;', cfg) for field in ("WIRED_LAB_SERVER","WIRED_LAB_KEY")),
+            "Release BuildConfig exposes lab mode or values")
+    notices = {str(x.relative_to(root)):x.read_bytes() for x in (root / "licenses").rglob("*") if x.is_file()}
+    notices.update({n:(root/n).read_bytes() for n in ("LICENSE","THIRD_PARTY_NOTICES.md")})
+    require(len(notices)>=11, "Incomplete existing legal bundle")
+    with zipfile.ZipFile(root/"app/libs/UVCAndroid-sony-bulk-patched.aar") as z:
+        expected_native = native_inventory(z,"jni/")
+    require(sha256((root/"app/libs/UVCAndroid-sony-bulk-patched.aar").read_bytes()) ==
+            "4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9", "Pinned UVC AAR digest mismatch")
+    require(sha256(args.bundletool.read_bytes())=="a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29", "Pinned bundletool SHA mismatch")
+    run("java","-jar",str(args.bundletool),"validate","--bundle="+str(args.aab))
+    manifest = manifest_info(run("java","-jar",str(args.bundletool),"dump","manifest","--bundle="+str(args.aab),"--module=base"))
+    config = run("java","-jar",str(args.bundletool),"dump","config","--bundle="+str(args.aab))
+    require("PAGE_ALIGNMENT_16K" in config and "PAGE_ALIGNMENT_4K" not in config, "Bundle requests non-16 KB generated APK alignment")
+    sentinels = ("wired-test","rtmp://127.0.0.1:19355/live","play-ci-lab-sentinel","play-ci-sentinel")
+    a = inspect_zip(args.aab,"base/",notices,expected_native,sentinels)
+    apk = inspect_zip(args.apk,"",notices,expected_native,sentinels)
+    run(str(args.zipalign),"-c","-P","16","4",str(args.apk))
+    require(a["nativeEntries"]==apk["nativeEntries"] and a["abis"]==apk["abis"], "AAB/APK native set mismatch")
+    gate = json.loads((root/"docs/play-release-gate.json").read_text())
+    if args.require_store_ready:
+        gate_approved(gate,manifest,args.expected_version_code)
+    print(json.dumps({"manifest":manifest,"aab":a,"apk":apk,"aabSha256":sha256(args.aab.read_bytes()),
+                      "bundleRequests16KB":True,"apkZipalign16KB":True,"storeReadyGateChecked":args.require_store_ready,
+                      "releaseGateReady":gate.get("ready") is True,"unsigned":True},sort_keys=True))
+
+if __name__ == "__main__":
+    main()
