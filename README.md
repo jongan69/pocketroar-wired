@@ -43,7 +43,7 @@ A mirrorless-camera stream can offer real optical depth, manual exposure and the
 4. Set the stream title and category in the official creator dashboard. Press Go Live only when ready for real streaming; confirm independently from another viewer.
 5. Tap Stop to end, and check the provider's offline state. A saved key will not start a stream automatically.
 
-See [verified field results](docs/FIELD_TEST.md), [Sony USB compatibility](docs/SONY_USB_COMPATIBILITY.md), and the [release gates](docs/RELEASE_GATES.md). Creator controls and the demo qualification checklist are documented separately.
+See [automated private qualification](docs/AUTOMATED_QUALIFICATION.md), [verified field results](docs/FIELD_TEST.md), [Sony USB compatibility](docs/SONY_USB_COMPATIBILITY.md), and the [release gates](docs/RELEASE_GATES.md). Creator controls and the demo qualification checklist are documented separately.
 
 ## Frequently asked questions
 

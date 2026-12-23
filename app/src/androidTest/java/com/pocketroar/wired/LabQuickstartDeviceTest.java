@@ -31,6 +31,11 @@ public final class LabQuickstartDeviceTest {
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
         assertNotNull(LabDefaults.validated(true,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY));
+        if ("true".equals(InstrumentationRegistry.getArguments().getString("lab_loopback_required"))) {
+            assertTrue("Host harness requires disposable loopback server",
+                "rtmp://127.0.0.1:19355/live".equals(BuildConfig.WIRED_LAB_SERVER));
+            assertTrue("Host harness requires disposable fixture key", "wired-test".equals(BuildConfig.WIRED_LAB_KEY));
+        }
         MainActivity a=(MainActivity)inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
@@ -47,8 +52,8 @@ public final class LabQuickstartDeviceTest {
                 List<EditText> fields=new ArrayList<>();
                 for(View v:views(a))if(v instanceof EditText e)fields.add(e);
                 assertEquals(2,fields.size());
-                assertEquals(BuildConfig.WIRED_LAB_SERVER,fields.get(0).getText().toString());
-                assertEquals(BuildConfig.WIRED_LAB_KEY,fields.get(1).getText().toString());
+                assertTrue("Private fixture server was not selected", BuildConfig.WIRED_LAB_SERVER.equals(fields.get(0).getText().toString()));
+                assertTrue("Private fixture key was not selected", BuildConfig.WIRED_LAB_KEY.equals(fields.get(1).getText().toString()));
                 button(a,"Connect & start private test").performClick();
             });
             long deadline=SystemClock.uptimeMillis()+22_000;
@@ -100,7 +105,11 @@ public final class LabQuickstartDeviceTest {
                             android.os.PowerManager pm=a.getSystemService(android.os.PowerManager.class);
                             System.out.println("LAB_THERMAL,"+sample+","+pm.getCurrentThermalStatus());
                         }
-                        System.out.println("LAB_ABR,"+(SystemClock.elapsedRealtime()-started)+","+target+","+queue+","+c.getSentVideoFrames()+","+c.getDroppedVideoFrames()+","+c.getDroppedAudioFrames()+","+field(a,"requestedFps"));
+                        String metric = "LAB_ABR,"+(SystemClock.elapsedRealtime()-started)+","+target+","+queue+","+c.getSentVideoFrames()+","+c.getDroppedVideoFrames()+","+c.getDroppedAudioFrames()+","+field(a,"requestedFps");
+                        System.out.println(metric);
+                        android.os.Bundle status = new android.os.Bundle();
+                        status.putString("lab_metric", metric);
+                        inst.sendStatus(2, status);
                     });
                 }
                 assertEquals("All one-second samples came from the same active publisher",duration,samples[0]);
