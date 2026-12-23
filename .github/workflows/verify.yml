@@ -23,6 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: python3 -m unittest discover -s tools -v
+  native-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: jongan69/expo-sony-camera
+          ref: b789e93cb6cbcd4a0e5528e82da58c964de567a1
+          path: sdk-source
+          sparse-checkout: third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: python3 tools/replay_pinned_uvc.py --sdk-checkout sdk-source --characterize-pinned-baseline
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
