@@ -21,4 +21,25 @@ This software is based in part on the work of the Independent JPEG Group. No thi
 
 No portions of either competing Android app were copied. Brand and platform names describe compatibility only.
 
-The application build includes these original notices and license files in its legal assets. This is necessary but does not constitute a complete binary-license audit: review the resolved runtime graph and corresponding source/relink requirements before release.
+The application build includes these original notices and license files in its
+legal assets, with a local Open-source notices screen. The actual resolved
+release runtime graph is enumerated in [runtime-license-inventory.json](docs/runtime-license-inventory.json),
+with exact Maven coordinates, license families, and upstream sources (85
+selected entries including metadata/BOM modules for this candidate).
+The build compares the actual graph against that inventory, collects
+original LICENSE/NOTICE/COPYING/copyright/third-party text from the actual
+resolved strictly hash-pinned JARs/AARs and nested Java archives, and
+deduplicates these by SHA256 with provenance per artifact. The exact index
+and text hashes are packaged and checked independently in the release APK
+and AAB. AndroidX, Kotlin, Kotlinx, Ktor, Guava, SLF4J and Bouncy Castle
+are explicit runtime dependencies, not assumed covered by the RootEncoder
+notice. The exact original upstream release license is bundled for SLF4J and Bouncy
+Castle even when their runtime JAR omits it; the Apache and Mulan license
+texts are bundled alongside all original artifact notices discovered.
+Exact upstream license provenance: [Bouncy Castle 1.84](https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md)
+Git blob 277dcd1ebbb8a5b9a6087ce66338eb61351161ff and [SLF4J 2.0.18](https://github.com/qos-ch/slf4j/blob/v_2.0.18/LICENSE.txt)
+Git blob 1a3d053237bec66cfaee6cd674f0678a7f7d5aa2; actual file SHA-256 bound to every mapped component. Native UVC is separately pinned with [corresponding
+source and recipient rebuild](docs/RECIPIENT_NATIVE_REBUILD.md).
+This technical inventory and packaging proof is not legal certification;
+review distribution terms, applicability and source availability before
+distribution and whenever dependencies change.

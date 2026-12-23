@@ -26,4 +26,5 @@ python3 tools/verify_play_package.py \
  --aab app/build/outputs/bundle/release/app-release.aab \
  --apk app/build/outputs/apk/release/app-release-unsigned.apk \
  --buildconfig app/build/generated/source/buildConfig/release/com/pocketroar/wired/BuildConfig.java \
+ --runtime-notices app/build/generated/pocketroarRuntimeNotices \
  --bundletool "$bundletool" --zipalign "$zipalign" "${extra[@]}" | tee "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json"
