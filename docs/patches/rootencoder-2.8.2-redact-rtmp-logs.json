@@ -1,0 +1,31 @@
+{
+  "sourceTag": "2.8.2",
+  "archiveSha256": "c7816ce514221a8e8b2d9bf608e39515b331d88508f47daf43e74a53248d212d",
+  "rtmpAarSha256": "944dcb5ec31d10783f996cc80e671114a656eb27f77aa70d0e9fe799935ebed5",
+  "files": {
+    "rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManagerImp.kt": {
+      "before": "0304a8b56ef68f34f6fa0f9d67ee6e3099b43799fb397a56d57d609827800d2f",
+      "after": "5972765076ba06990bd023c6067946cad43c0a588d35952d387fff31cf354cf1"
+    },
+    "rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManager.kt": {
+      "before": "089f5ae100fa61d26998cc4f00fa3b658413839d1b72284148978edec6453ce8",
+      "after": "d098ec7a58b22b1403f7617d8040d5cd2cab6f4a1b6aa96cef00bab0874cc4fb"
+    },
+    "rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpClient.kt": {
+      "before": "405dd11a9f9c999e2a968f8fc567533d3e8d25ff5e0134244a10f098aead1fe8",
+      "after": "842fed6805b3b2cbf3009ce496a8ebe4f9d96be20c6e97c6966d3b569020b34b"
+    },
+    "rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpSender.kt": {
+      "before": "970c295fdb2bda43995664bff02e876eb3a21fbbebb0eacb1a8bf251e409fcf0",
+      "after": "e21a774551f23c15494a42bba4bae0da5423591ebeb0836c8c38b5382f0e4a6c"
+    },
+    "rtmp/src/main/java/com/pedro/rtmp/utils/socket/TcpTunneledSocket.kt": {
+      "before": "90b0f72019cd25f7d8dedddb20632fc15e23a81230eb8c0234025515b0059fba",
+      "after": "5fb776730182b5ea48bccb3f75b41fc753d10463315e4c0bfca99a315515cb67"
+    },
+    "common/src/main/java/com/pedro/common/base/BaseSender.kt": {
+      "before": "3fa8abe4463478125b66a5235a9ffc6ae8d07f947f6ac5ff5ac0db6fe1f429ae",
+      "after": "36d6b0bfd72139877a72a142048827275de155ce7c3f062bc352ee0e206e431a"
+    }
+  }
+}

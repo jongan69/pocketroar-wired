@@ -24,7 +24,7 @@ import static org.junit.Assert.assertTrue;
 /** Entry-point smoke: no camera, credentials, network requests or publish actions. */
 @PortableMediaLab
 public final class DeviceStatusDeviceTest {
-    @Test public void launchDisplaysAccessibleDeviceStatusBeforeConnecting() {
+    @Test public void launchDisplaysAccessibleDeviceStatusBeforeConnecting() throws Exception {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -43,6 +43,7 @@ public final class DeviceStatusDeviceTest {
             inst.runOnMainSync(activity::finish);
         }
         verifyStoppedUsbScansCannotRevive(inst);
+        RootEncoderLoggingDeviceProbe.characterize();
     }
 
     // Intercept the actual app's external intent before any browser or network
