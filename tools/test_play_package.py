@@ -91,6 +91,10 @@ class DraftTests(unittest.TestCase):
             if url==API+"/edits":
                 return {"id":"synthetic"}
             if method=="GET":
+                if url.endswith("/tracks/internal/releases"):
+                    return {"releases":[]}
+                if url.endswith("/bundles"):
+                    return {"bundles":[]}
                 return {"track":"internal","releases":[{"status":"completed"}]} if occupied else {"track":"internal"}
             if url.startswith(UPLOAD):
                 return {"versionCode":99 if unexpected_upload else 2,"sha256":hashlib.sha256(b"synthetic-bundle").hexdigest()}
@@ -104,10 +108,10 @@ class DraftTests(unittest.TestCase):
     def test_internal_draft_only_payload_and_not_sent_for_review(self):
         calls,call=self.fake()
         result=prepare_internal_draft(call,b"synthetic-bundle",2,"1.0.0")
-        self.assertEqual(result,{"package":PACKAGE,"track":"internal","status":"draft","versionCode":2,"sentForReview":False})
+        self.assertEqual(result["status"],"draft-edit-committed");self.assertEqual(result["track"],"internal");self.assertFalse(result["sentForReview"]);self.assertEqual(result["signedBundleSha256"],hashlib.sha256(b"synthetic-bundle").hexdigest())
         put=[c for c in calls if c[0]=="PUT"]
         self.assertEqual(put[0][2]["releases"][0]["status"],"draft")
-        self.assertTrue(calls[-1][1].endswith(":commit?changesNotSentForReview=true"))
+        self.assertTrue(calls[-1][1].endswith(":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW&changesNotSentForReview=true"))
         self.assertFalse(any("/tracks/production" in c[1] for c in calls))
 
     def test_occupied_track_or_wrong_version_refuses_commit(self):

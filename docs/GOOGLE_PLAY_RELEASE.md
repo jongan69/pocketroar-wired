@@ -1,5 +1,7 @@
 # Google Play release preparation — not yet qualified
 
+**Incremental workflow:** see [owner release orchestration](GOOGLE_PLAY_ORCHESTRATION.md) for exact version tags, updated separate testing/production bootstrap, internal draft reuse, owner-controlled promotion and WIF templates. Where this original preparation guide differs, the newer orchestration policy governs.
+
 **Current status:** engineering alpha `0.1.0-lab` (versionCode 1).
 No signed Play AAB, public APK, tag, upload, account, billing or publication is
 created by this change. The existing physical and licensing

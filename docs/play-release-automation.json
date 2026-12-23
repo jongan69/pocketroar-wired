@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "package": "com.pocketroar.wired",
+  "enabled": false,
+  "productionEnabled": false,
+  "internalTrack": null,
+  "closedTrack": null,
+  "bootstrap": {
+    "initial_console_upload": {
+      "passed": false,
+      "reference": ""
+    },
+    "internal_track_configured": {
+      "passed": false,
+      "reference": ""
+    },
+    "testing_access_configured": {
+      "passed": false,
+      "reference": ""
+    },
+    "closed_track_configured": {
+      "passed": false,
+      "reference": ""
+    },
+    "first_production_published": {
+      "passed": false,
+      "reference": ""
+    },
+    "production_access_approved": {
+      "passed": false,
+      "reference": ""
+    },
+    "closed_test_requirement_satisfied": {
+      "passed": false,
+      "reference": ""
+    },
+    "merchant_and_policy_ready": {
+      "passed": false,
+      "reference": ""
+    },
+    "production_artifact_runtime_qualified": {
+      "passed": false,
+      "reference": ""
+    }
+  },
+  "productionQualification": {
+    "versionCode": null,
+    "sourceCommit": "",
+    "signedBundleSha256": "",
+    "closedCandidateEvidence": {
+      "passed": false,
+      "reference": ""
+    },
+    "playGeneratedArtifactEvidence": {
+      "passed": false,
+      "reference": ""
+    },
+    "lastVerifiedRolloutBps": null,
+    "rolloutHealthEvidence": {
+      "passed": false,
+      "reference": ""
+    }
+  }
+}
