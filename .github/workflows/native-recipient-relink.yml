@@ -1,0 +1,72 @@
+name: Qualify recipient rebuild and LGPL shared-library replacement
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-recipient-relink.yml'
+      - 'tools/stage_recipient_relink.py'
+      - 'app/src/androidTest/java/com/pocketroar/wired/RecipientRelinkDeviceTest.java'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recipient-relink:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: jongan69/expo-sony-camera
+          ref: b789e93cb6cbcd4a0e5528e82da58c964de567a1
+          path: recipient-uvc-source
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Existing licensed runner NDK and KVM only
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+      - name: Rebuild modified LGPL source from exact shipping corresponding revision
+        run: |
+          set -euo pipefail
+          python3 tools/stage_recipient_relink.py prepare --source recipient-uvc-source
+          cd recipient-uvc-source/third_party/UVCAndroid
+          bash ./gradlew --no-daemon :libuvccamera:assembleRelease
+      - name: Verify actual dynamic ABI and replace only four LGPL shared objects in disposable app
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/recipient-app-copy"
+          git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/recipient-app-copy"
+          python3 tools/stage_recipient_relink.py stage --source recipient-uvc-source --app "$RUNNER_TEMP/recipient-app-copy"
+      - name: Recipient can locally build, install and run exact modified library on an anonymous emulator
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/recipient-app-copy"
+          # Ephemeral debug test signing only, not a Play key or a public artifact.
+          cat >> app/build.gradle <<'EOF'
+          android {
+            testBuildType "release"
+            buildTypes {
+              release { signingConfig signingConfigs.debug }
+            }
+          }
+          EOF
+          ./gradlew --no-daemon --dependency-verification strict :app:wiredApi36ReleaseAndroidTest \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.pocketroar.wired.RecipientRelinkDeviceTest
+      - name: Confirm shipping source unchanged and show actual release dependency inventory
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          ./gradlew --no-daemon --dependency-verification strict :app:dependencies --configuration releaseRuntimeClasspath
+      # No compiled artifact distribution, keys, real camera, real streaming or network publication.
