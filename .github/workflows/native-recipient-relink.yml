@@ -32,7 +32,13 @@ jobs:
       - name: Existing licensed runner NDK and KVM only
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          if command -v sdkmanager >/dev/null; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          elif [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          else
+            echo "SDK manager not exposed; required native build will verify licensed runner SDK."
+          fi
           test -c /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod 0660 /dev/kvm
