@@ -3,4 +3,5 @@
     <item type="id" name="monitor_state" />
     <item type="id" name="camera_monitor" />
     <item type="id" name="studio_settings" />
+    <item type="id" name="privacy_policy" />
 </resources>
