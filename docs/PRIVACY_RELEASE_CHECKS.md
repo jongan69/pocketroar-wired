@@ -1,7 +1,7 @@
 # Privacy policy and release qualification
 
 The public policy is served from the project-only GitHub Pages site at
-https://jongan69.github.io/pocketroar-wired/. The source is
+https://pages.jongan.com/pocketroar-wired/. The source is
 `site/privacy/index.html`; `.github/workflows/privacy-pages.yml` builds and
 deploys **only** that folder on main. It does not deploy other repository docs,
 software, credentials or artifacts. The page itself is static, accessible,

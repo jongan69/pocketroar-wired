@@ -4,7 +4,7 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-URL = "https://jongan69.github.io/pocketroar-wired/"
+URL = "https://pages.jongan.com/pocketroar-wired/"
 
 class PolicyParser(HTMLParser):
     def __init__(self):
