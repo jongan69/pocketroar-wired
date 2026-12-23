@@ -33,3 +33,28 @@ ADB cable topology is fundamental: the Moto's USB-C port is the peripheral when 
 Before claiming field-ready recovery, implement a source-generation lifecycle with explicit first-frame timeout, serialized close/open, stale callback rejection, bounded retry and slate substitution while preserving one authorized receiver session. Test stale callbacks and restart races with fake events; prove live physical hot swap, real phone-mic routing and timestamp continuity separately. No public streaming or forced reconnect is implied by these tests. Thermal overrides in an isolated emulator or explicitly enabled lab device may exercise state transitions; real hardware thermal and battery qualification uses passive monitoring and safe limits. Do not heat the device or alter USB kernel roles.
 
 References: [Android USB host](https://developer.android.com/develop/connectivity/usb/host), [ADB](https://developer.android.com/tools/adb), [Sony A6700 USB Streaming](https://helpguide.sony.net/ilc/2320/v1/en/contents/211h_usb_streaming.html), [USB-IF UVC specification](https://www.usb.org/document-library/video-class-v15-document-set).
+
+## Native Sony parser baseline (host C, actual pinned source)
+
+```sh
+git clone https://github.com/jongan69/expo-sony-camera.git /tmp/wired-sdk
+python3 tools/replay_pinned_uvc.py --sdk-checkout /tmp/wired-sdk --characterize-pinned-baseline
+# Strict qualification intentionally exits 2 until known native defects are addressed:
+python3 tools/replay_pinned_uvc.py --sdk-checkout /tmp/wired-sdk
+```
+
+This compiles the exact `_uvc_process_payload`, `uvc_probe_stream_ctrl`,
+`_uvc_stream_params_negotiated`, and `uvc_stream_ctrl` functions from the
+SDK's pinned source commit and hash, uses a minimal fake stream structure
+and observed publishing/control boundaries, and generates a real 720p MJPEG
+image locally. It verifies the current shipping AAR SHA separately; it does
+not rebuild that AAR or prove native binary-to-source equivalence on-device.
+The sanitizer build passes exact full-frame bytes across 16 KiB transfers
+and EOI split, premature UVC EOF, malformed short/zero payloads, reset and
+PROBE/COMMIT control results. Three reproduced deficiencies remain: reaching
+the frame cap can publish a JPEG without EOI, splitting SOI between transfers
+loses the frame, and failed PROBE SET/GET results can falsely return success
+on unchanged control data. Baseline characterization only treats these exact
+documented defects as expected; the normal release gate remains failed.
+This is not actual USB/libusb scheduling, descriptor enumeration, production
+callback synchronization or a certification of the camera.
