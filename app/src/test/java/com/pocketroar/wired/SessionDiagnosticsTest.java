@@ -89,4 +89,18 @@ public class SessionDiagnosticsTest {
         assertEquals(report, s.describe(350000));
         assertTrue(new SessionDiagnostics(9100, 1000000, 30).describe(9200).contains("— sent / — dropped"));
     }
+
+    @Test public void senderPressureIsLocalCoarseSummaryAndFreezesOnStop() {
+        var s=new SessionDiagnostics(0,3500000,30);
+        s.networkPressure(NetworkPressureMonitor.Status.UNKNOWN);
+        s.networkPressure(NetworkPressureMonitor.Status.CLEAR);
+        s.networkPressure(NetworkPressureMonitor.Status.CONGESTED);
+        s.networkPressure(NetworkPressureMonitor.Status.AUDIO_DROPS);
+        assertTrue(s.describe(4000).contains("Sender pressure: audio drops • 3 changes"));
+        s.finish(4000);
+        var finished=s.describe(4000);
+        s.networkPressure(NetworkPressureMonitor.Status.CLEAR);
+        assertEquals(finished,s.describe(10000));
+        assertFalse(finished.contains("://"));
+    }
 }

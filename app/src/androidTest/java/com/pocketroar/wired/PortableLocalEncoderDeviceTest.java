@@ -68,7 +68,21 @@ public final class PortableLocalEncoderDeviceTest {
             assertTrue("Synthetic first frame",firstFrame.await(12,TimeUnit.SECONDS));
             assertTrue("Local recording starts on real encoded samples",recording.await(12,TimeUnit.SECONDS));
             assertFalse("No streaming session",engine.isStreaming());
-            SystemClock.sleep(3500);
+            // Deterministic sender-pressure fixture drives the same one-way
+            // request budget as the real Studio control. No fake RTMP receiver
+            // or physical-camera qualification is implied by a local record.
+            SystemClock.sleep(1800);
+            NetworkPressureMonitor pressure = new NetworkPressureMonitor();
+            pressure.observe(0,0,350_000,StreamPolicy.bitrate(0),0,0);
+            assertEquals(0,pressure.lowerTarget(0,StreamPolicy.bitrate(0)));
+            pressure.observe(2000,2000,350_000,StreamPolicy.bitrate(0),0,0);
+            int lower=pressure.lowerTarget(2000,StreamPolicy.bitrate(0));
+            assertEquals(1_800_000,lower);
+            engine.setVideoBitrateOnFly(lower);
+            pressure.requested(2000);
+            assertTrue("Encoder continues recording after requested change",engine.isRecording());
+            assertFalse("Bitrate request does not start networking",engine.isStreaming());
+            SystemClock.sleep(2500);
             assertNull("No write error",recordError.get());
             engine.stopRecord();
             assertNull("No final muxer write error",recordError.get());
@@ -78,15 +92,41 @@ public final class PortableLocalEncoderDeviceTest {
             int decoded=decodeVideo(output);
             assertTrue("Functional minimum decoded frames; not a frame-rate benchmark",decoded>=MIN_FRAMES);
             assertMotion(output);
+            assertContinuityAcrossRequest(output);
             Bundle metrics=new Bundle();
             metrics.putString("wired_test_kind","local-synthetic-video-only");
             metrics.putInt("wired_decoded_frames",decoded);
             metrics.putLong("wired_recorded_bytes",output.length());
+            metrics.putInt("wired_requested_video_before",StreamPolicy.bitrate(0));
+            metrics.putInt("wired_requested_video_after",lower);
+            metrics.putString("wired_bitrate_request_proof","local record decode after explicit request; no measured bitrate or RTMP claim");
             InstrumentationRegistry.getInstrumentation().sendStatus(0,metrics);
         } finally {
             try { if(engine.isRecording()) engine.stopRecord(); }
             finally { try { engine.release(); } finally { output.delete(); } }
         }
+    }
+
+    private static void assertContinuityAcrossRequest(File file) throws Exception {
+        MediaExtractor extractor=new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getAbsolutePath());
+            extractor.selectTrack(0);
+            long first=-1,last=-1,maxGap=0;
+            int before=0,after=0;
+            while(extractor.getSampleTrackIndex()>=0) {
+                long pts=extractor.getSampleTime();
+                assertTrue("Valid monotonic video timestamps",pts>=0&&(last<0||pts>last));
+                if(first<0)first=pts;
+                if(last>=0)maxGap=Math.max(maxGap,pts-last);
+                if(pts-first<1_500_000)before++;
+                if(pts-first>2_000_000)after++;
+                last=pts;
+                if(!extractor.advance())break;
+            }
+            assertTrue("Encoded samples before and after bitrate request",before>=10&&after>=10);
+            assertTrue("No giant encoded timestamp discontinuity after request",maxGap<1_500_000);
+        } finally { extractor.release(); }
     }
 
     private static int decodeVideo(File file) throws Exception {
