@@ -53,6 +53,8 @@ def stage(app, upstream, metadata, local_repo):
         raise ValueError("Local Maven repository must be isolated from app copy")
     if local_repo.exists():
         raise ValueError("Candidate local repository must not already exist")
+    vendored_repo = app / "third_party/rootencoder/maven"
+    vendored = vendored_repo.is_dir()
     verification = app / "gradle/verification-metadata.xml"
     xml = verification.read_text()
     original_xml = xml
@@ -87,9 +89,31 @@ def stage(app, upstream, metadata, local_repo):
         folder.mkdir(parents=True)
         shutil.copyfile(candidate, folder / f"{name}.aar")
         (folder / f"{name}.module").write_bytes(new_module_bytes)
-        xml = replace_digest(xml, module, f"{name}.aar", old_aar, new_aar)
-        xml = replace_digest(xml, module, f"{name}.module", old_module, new_module)
+        if vendored:
+            # Production switch already uses the qualified bytes. Compare both
+            # rebuild outputs and original-graph-derived metadata byte-for-byte;
+            # never substitute a different candidate or weaken verification.
+            expected_folder = vendored_repo / GROUP.replace(".", "/") / module / VERSION
+            if (expected_folder / f"{name}.aar").read_bytes() != data or (
+                    expected_folder / f"{name}.module").read_bytes() != new_module_bytes:
+                raise ValueError(f"Vendored dependency differs from exact rebuild: {module}")
+            xml = replace_digest(xml, module, f"{name}.aar", new_aar, new_aar)
+            xml = replace_digest(xml, module, f"{name}.module", new_module, new_module)
+        else:
+            xml = replace_digest(xml, module, f"{name}.aar", old_aar, new_aar)
+            xml = replace_digest(xml, module, f"{name}.module", old_module, new_module)
         hashes[module] = {"aar_sha256": new_aar, "module_sha256": new_module}
+    if vendored:
+        settings = (app / "settings.gradle").read_text()
+        probe = (app / "app/src/androidTest/java/com/pocketroar/wired/DeviceStatusDeviceTest.java").read_text()
+        if (xml != original_xml or 'url = uri("third_party/rootencoder/maven")' not in settings
+                or "exclusiveContent" not in settings
+                or any(f'includeModule("{GROUP}", "{module}")' not in settings for module in LOCKS)
+                or probe.count("RootEncoderLoggingDeviceProbe.requireNoLeaks();") != 1
+                or "RootEncoderLoggingDeviceProbe.characterize();" in probe):
+            raise ValueError("Vendored shipping lock, exclusive routing or strict privacy test differs")
+        print(json.dumps({"shipping_vendor_matches_exact_rebuild": True, "modules": hashes}, sort_keys=True))
+        return
     if xml == original_xml:
         raise ValueError("No candidate substitution")
     verification.write_text(xml)
