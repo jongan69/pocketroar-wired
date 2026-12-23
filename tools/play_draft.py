@@ -102,6 +102,8 @@ def prepare_internal_draft(call, signed_bundle, expected_version, name, internal
             upload=call("POST",UPLOAD+"/edits/"+edit+"/bundles?uploadType=media",signed_bundle,"application/octet-stream")
             if upload.get("versionCode")!=expected_version or upload.get("sha256","").lower()!=signed_sha:
                 raise PlayError("Play returned unexpected bundle version or digest")
+        if call("GET",API+"/tracks/"+internal_track+"/releases")!=lifecycle:
+            raise PlayError("Internal lifecycle changed during edit")
         payload={"track":internal_track,"releases":[*releases,{"name":name,"versionCodes":[str(expected_version)],"status":"draft"}]}
         response=call("PUT",base+"/tracks/"+internal_track,payload)
         if not tracks_equal(response,payload):

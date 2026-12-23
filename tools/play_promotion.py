@@ -185,7 +185,8 @@ def promote_existing_bundle(call,config,identity,signed_sha,operation,previous_c
             call("DELETE",base);edit=None
             return {"operation":operation,"status":"already-correct","track":target,"versionCode":code,"signedBundleSha256":signed_sha,"observedTargetDigest":target_digest}
         check(target_digest==expected_target_digest,"Target track state changed since approval; observed digest "+target_digest)
-        check(canonical_digest(lifecycle(call,target))==canonical_digest(states[target]),"Lifecycle changed during edit")
+        for t in names:
+            check(canonical_digest(lifecycle(call,t))==canonical_digest(states[t]),"Source or target lifecycle changed during edit")
         response=call("PUT",base+"/tracks/"+quote(target,safe=""),desired)
         check(tracks_equal(response,desired),"Provider track response differs from exact desired release graph")
         call("POST",base+":validate")
