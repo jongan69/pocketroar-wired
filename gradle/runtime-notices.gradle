@@ -7,7 +7,8 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 // Inventory exactly the release runtime graph, not build/test dependencies.
 def reviewed = rootProject.file("docs/runtime-license-inventory.json")
-def releaseRuntime = configurations.named("releaseRuntimeClasspath")
+// AGP creates variant configurations after script evaluation.
+def releaseRuntime = providers.provider { configurations.getByName("releaseRuntimeClasspath") }
 def outDir = layout.buildDirectory.dir("generated/pocketroarRuntimeNotices")
 def digest = { byte[] contents ->
     MessageDigest.getInstance("SHA-256").digest(contents).encodeHex().toString()
