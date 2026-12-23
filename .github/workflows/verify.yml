@@ -1,5 +1,12 @@
 name: Verify Android
 on:
+  workflow_call:
+    inputs:
+      omit_release_apk:
+        description: Caller has separate mandatory release package validation
+        type: boolean
+        default: false
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -11,23 +18,36 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
-      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+      - name: Verify app and instrumentation APK
+        env:
+          OMIT_RELEASE_APK: ${{ inputs.omit_release_apk == true }}
+        run: |
+          set -euo pipefail
+          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest)
+          if [[ "$OMIT_RELEASE_APK" != true ]]; then tasks+=(:app:assembleRelease); fi
+          ./gradlew --no-daemon "${tasks[@]}"
   receiver-tools:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: python3 -m unittest discover -s tools -v
   native-replay:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: jongan69/expo-sony-camera
@@ -40,6 +60,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: python3 tools/smoke_private_receiver.py
       - run: python3 tools/replay_pinned_uvc.py --sdk-checkout sdk-source --characterize-pinned-baseline
       - run: python3 tools/replay_uvc_control_wire.py --sdk-checkout sdk-source
   secret-scan:
@@ -49,6 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.24'
