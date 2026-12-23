@@ -2,6 +2,14 @@ package com.pocketroar.wired;
 
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.SurfaceTexture;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
@@ -29,5 +37,66 @@ public final class DeviceStatusDeviceTest {
         } finally {
             inst.runOnMainSync(activity::finish);
         }
+        verifyStoppedUsbScansCannotRevive(inst);
+    }
+
+    // Actual production UsbCameraSource start/stop, not a mocked helper. This portable
+    // lane must never open a physical camera; verify no video-class USB attachment.
+    private static void verifyStoppedUsbScansCannotRevive(Instrumentation inst) {
+        UsbManager manager = inst.getTargetContext().getSystemService(UsbManager.class);
+        if (manager != null) for (UsbDevice device : manager.getDeviceList().values()) {
+            assertTrue("Portable test must not have a physical USB camera",
+                device.getDeviceClass() != UsbConstants.USB_CLASS_VIDEO);
+            for (int i = 0; i < device.getInterfaceCount(); i++) {
+                assertTrue("Portable test must not have a physical USB camera",
+                    device.getInterface(i).getInterfaceClass() != UsbConstants.USB_CLASS_VIDEO);
+            }
+        }
+        AtomicInteger oldWaiting = new AtomicInteger();
+        AtomicInteger currentWaiting = new AtomicInteger();
+        AtomicInteger terminal = new AtomicInteger();
+        UsbCameraSource[] sources = new UsbCameraSource[2];
+        SurfaceTexture[] textures = new SurfaceTexture[2];
+        int[] stoppedCount = new int[1];
+        try {
+            inst.runOnMainSync(() -> {
+                Handler ui = new Handler(Looper.getMainLooper());
+                sources[0] = new UsbCameraSource(inst.getTargetContext(), ui, observer(oldWaiting, terminal));
+                textures[0] = new SurfaceTexture(false);
+                sources[0].start(textures[0]);
+                assertTrue(sources[0].isRunning());
+                sources[0].stop();
+                assertTrue(!sources[0].isRunning());
+                stoppedCount[0] = oldWaiting.get();
+                sources[1] = new UsbCameraSource(inst.getTargetContext(), ui, observer(currentWaiting, terminal));
+                textures[1] = new SurfaceTexture(false);
+                sources[1].start(textures[1]);
+            });
+            SystemClock.sleep(1600); // Let both old and current Handler scan callbacks run.
+            inst.waitForIdleSync();
+            assertEquals(stoppedCount[0], oldWaiting.get());
+            assertTrue(currentWaiting.get() >= 2);
+            assertEquals(0, terminal.get());
+        } finally {
+            inst.runOnMainSync(() -> {
+                for (int i = 0; i < sources.length; i++) {
+                    if (sources[i] != null) sources[i].stop();
+                    if (textures[i] != null) textures[i].release();
+                }
+            });
+        }
+        int count = currentWaiting.get();
+        SystemClock.sleep(1200);
+        inst.waitForIdleSync();
+        assertEquals(count, currentWaiting.get());
+        assertEquals(0, terminal.get());
+    }
+
+    private static UsbCameraSource.Observer observer(AtomicInteger waiting, AtomicInteger terminal) {
+        return new UsbCameraSource.Observer() {
+            @Override public void waiting(String message) { waiting.incrementAndGet(); }
+            @Override public void ready(String message) { terminal.incrementAndGet(); }
+            @Override public void lost(String message) { terminal.incrementAndGet(); }
+        };
     }
 }
