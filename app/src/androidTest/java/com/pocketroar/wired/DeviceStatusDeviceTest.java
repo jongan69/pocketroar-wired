@@ -43,7 +43,7 @@ public final class DeviceStatusDeviceTest {
             inst.runOnMainSync(activity::finish);
         }
         verifyStoppedUsbScansCannotRevive(inst);
-        RootEncoderLoggingDeviceProbe.characterize();
+        RootEncoderLoggingDeviceProbe.requireNoLeaks();
     }
 
     // Intercept the actual app's external intent before any browser or network

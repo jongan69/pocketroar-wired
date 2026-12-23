@@ -1,0 +1,104 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.github.pedroSG94",
+    "module": "RootEncoder",
+    "version": "2.8.2",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.7.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "common-2.8.2.aar",
+          "url": "common-2.8.2.aar",
+          "size": 152069,
+          "sha512": "4a270ff365a778e57454264d02b614112f93f3efbb6d8bf618a74abfab25f2bc5ede8e3e17b7aba219d6599f476992287796ebd9a782e4d32a8dcde2c8ed3516",
+          "sha256": "14670710fa8f402adf584973037633458321286dfc48c64e5eb1ad4817b96b65",
+          "sha1": "e78b4497a04974ea0d816449bf21cd7722a85ee8",
+          "md5": "b28047a3a99e58a210c2d532dcf5fc1f"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "io.ktor",
+          "module": "ktor-network",
+          "version": {
+            "requires": "3.5.2"
+          }
+        },
+        {
+          "group": "io.ktor",
+          "module": "ktor-network-tls",
+          "version": {
+            "requires": "3.5.2"
+          }
+        },
+        {
+          "group": "androidx.annotation",
+          "module": "annotation",
+          "version": {
+            "requires": "1.10.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-android",
+          "version": {
+            "requires": "1.11.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.2.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "common-2.8.2.aar",
+          "url": "common-2.8.2.aar",
+          "size": 152069,
+          "sha512": "4a270ff365a778e57454264d02b614112f93f3efbb6d8bf618a74abfab25f2bc5ede8e3e17b7aba219d6599f476992287796ebd9a782e4d32a8dcde2c8ed3516",
+          "sha256": "14670710fa8f402adf584973037633458321286dfc48c64e5eb1ad4817b96b65",
+          "sha1": "e78b4497a04974ea0d816449bf21cd7722a85ee8",
+          "md5": "b28047a3a99e58a210c2d532dcf5fc1f"
+        }
+      ]
+    }
+  ]
+}

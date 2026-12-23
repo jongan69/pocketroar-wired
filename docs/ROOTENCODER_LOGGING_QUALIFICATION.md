@@ -1,6 +1,6 @@
-# RootEncoder RTMP credential-log qualification — release blocker
+# RootEncoder RTMP credential-log qualification
 
-The shipped app's Gradle lock verifies RTMP AAR **2.8.2** SHA-256
+The prior vulnerable baseline app's Gradle lock verified RTMP AAR **2.8.2** SHA-256
 `944dcb5ec31d10783f996cc80e671114a656eb27f77aa70d0e9fe799935ebed5`.
 The independently fetched public JitPack AAR matched that exact hash. The
 upstream tag source archive is SHA-256
@@ -64,7 +64,7 @@ This small probe does not prove operating-system log retention or remote
 exfiltration. The portable characterization is not permission to set
 `runtime_privacy_and_data_safety.passed` true.
 
-## Source-only candidate (not shipped)
+## Qualified log-only source patch and exact dependency selection
 
 [Patch](patches/rootencoder-2.8.2-redact-rtmp-logs.patch) changes only
 20 Android Log calls in six exact upstream files. Replace object/description/
@@ -83,10 +83,9 @@ python3 tools/check_rootencoder_logging_candidate.py /path/to/rootencoder-2.8.2.
 The checker extracts only exact regular source files, validates each
 preimage hash, checks that all additions/deletions are Log statements only,
 applies the patch with no fuzz, and validates each postimage hash. This is
-source-candidate evidence, not an Android build. No Gradle dependencies,
-production AARs, app configuration or release gates are changed here.
+source-candidate evidence; the separate candidate CI compiles and tests the exact patched modules. The app source now routes those two exact qualified dependencies through a local Maven repository, not the vulnerable original. Release activation remains separate and unapproved.
 
-Before replacement: compile the patched exact upstream SDK with a pinned
+Independent CI has completed the exact compile, clean reproducibility, strict emulator, and private RTMPS/TLS negative gates below. Remaining release gates include physical camera/receiver and field reliability. Before any future replacement: compile the patched exact upstream SDK with a pinned
 toolchain/dependency graph (both affected RTMP and common modules); verify
 patch provenance/checksums and license notices; build Android APK/AAB with
 candidate, run strict `requireNoLeaks()` on API34/API36, private RTMPS/TLS
@@ -94,3 +93,31 @@ negative tests, actual private receiver decode/quality/stop and recovery,
 and physical camera/receiver tests. Keep the production release blocked
 until the exact integrated candidate meets these requirements. No untested
 binary swap and no public stream as a qualification shortcut.
+
+## Exact qualified receiver and source-pinned shipping selection
+
+Candidate CI [run 51301236051](https://github.com/jongan69/pocketroar-wired/actions/runs/51301236051),
+head `a83bb3599df760ac16018e15ca872d2497569eea`, independently rebuilt
+the same exact AAR hashes as run 51291644761, and repeated a clean build
+with byte equality. The app used the exact two candidates and strict
+zero-sentinel probe, not a replica. Actual private RTMPS TLS1.3 stream
+reached a host-only FFmpeg receiver, synthetic 720p30 H.264 and generated
+silent 48 kHz stereo AAC; complete decode and declared continuity gates
+passed. API34 received 240 video/375 audio packets, 29.999/46.873 pps,
+max gaps .038/.022 s. API36 received 221/375, 27.572/46.873 pps, max
+gaps .189/.022 s. Both received approximately 7.97–7.98 s. Both rejected
+a trusted wrong-host certificate and an untrusted certificate before
+application data, and no successful/failed session sentinel leaked into
+the process-local logs.
+
+[Vendor provenance](../third_party/rootencoder/PROVENANCE.json) binds
+the source patch, binary/module digests, and exact CI run and artifact
+from which the two Apache-licensed patched modules were retrieved.
+Only these two modules use the exclusive local repository in app
+settings; other dependencies have their unchanged strict verification
+metadata. Candidate CI checks the clean rebuild byte-for-byte against
+the selected vendored AARs and derived module graph. Ordinary portable
+tests now run strict zero-sentinel qualification on the actual selected
+dependency, not known-vulnerable baseline characterization. No public
+stream, real credentials, physical camera/microphone, actual Play upload
+or production-release readiness has been established by this proof.

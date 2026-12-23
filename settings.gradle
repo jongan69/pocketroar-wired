@@ -2,6 +2,18 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
+    exclusiveContent {
+      forRepository {
+        maven {
+          url = uri("third_party/rootencoder/maven")
+          metadataSources { gradleMetadata() }
+        }
+      }
+      filter {
+        includeModule("com.github.pedroSG94.RootEncoder", "common")
+        includeModule("com.github.pedroSG94.RootEncoder", "rtmp")
+      }
+    }
     google(); mavenCentral()
     maven { url = uri("https://jitpack.io"); content { includeGroupByRegex("com\\.github\\.pedroSG94(\\..*)?") } }
   }
