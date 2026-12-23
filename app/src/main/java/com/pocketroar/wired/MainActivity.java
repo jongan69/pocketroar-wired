@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality;
-    private CheckBox pattern, adaptive;
+    private CheckBox pattern, adaptive, directUvc;
     private AdaptiveVideoBitrate controller;
     private AdaptiveFramePressure framePressure;
     private int requestedFps;
@@ -167,10 +167,13 @@ public final class MainActivity extends Activity {
         TextView setup = studio.text("Setup", 17, TEXT);
         studio.heading(setup);
         options.addView(setup);
-        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
+        destination = spinner(BuildConfig.DIRECT_UVC_AVAILABLE ? new String[]{"Private Wi-Fi lab"}
+            : labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
             new String[]{"Kick","Custom RTMPS"});
         String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
-        destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
+        if (!BuildConfig.DIRECT_UVC_AVAILABLE) {
+            destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
+        }
         options.addView(section("DESTINATION"));
         options.addView(destination);
         platformNote = studio.text("", 12, SECONDARY);
@@ -256,6 +259,13 @@ public final class MainActivity extends Activity {
         pattern.setMinimumHeight(dp(48));
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
+        directUvc = new CheckBox(this);
+        directUvc.setText(R.string.direct_uvc_experiment);
+        directUvc.setTextSize(13);
+        directUvc.setTextColor(TEXT);
+        directUvc.setMinimumHeight(dp(48));
+        directUvc.setVisibility(labAvailable && BuildConfig.DIRECT_UVC_AVAILABLE ? View.VISIBLE : View.GONE);
+        options.addView(directUvc);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
@@ -423,6 +433,7 @@ public final class MainActivity extends Activity {
     }
 
     private StreamPolicy.Mode mode() {
+        if (BuildConfig.DIRECT_UVC_AVAILABLE) return StreamPolicy.Mode.LAB;
         return switch(destination.getSelectedItemPosition()) {
             case 1 -> StreamPolicy.Mode.CUSTOM;
             case 2 -> StreamPolicy.Mode.LAB;
@@ -455,8 +466,8 @@ public final class MainActivity extends Activity {
         return state != State.CONNECTING && state != State.PUBLISHING;
     }
     private void updatePreviewStats() {
-        stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
-            ? "Synthetic preview: select Private Wi-Fi lab to publish."
+        stats.setText(!StreamPolicy.sourceAllowed(mode(), activeSynthetic, BuildConfig.DIRECT_UVC_AVAILABLE, labAvailable)
+            ? "Test preview: select Private Wi-Fi lab to publish."
             : "Preview only. Nothing is being sent.");
         stats.setContentDescription(stats.getText());
     }
@@ -470,7 +481,7 @@ public final class MainActivity extends Activity {
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
-        go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
+        go.setEnabled(state == State.READY && StreamPolicy.sourceAllowed(mode(), activeSynthetic, BuildConfig.DIRECT_UVC_AVAILABLE, labAvailable));
         quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
@@ -479,6 +490,7 @@ public final class MainActivity extends Activity {
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
+        directUvc.setEnabled(idle);
         server.setEnabled(editable);
         key.setEnabled(editable);
     }
@@ -499,8 +511,9 @@ public final class MainActivity extends Activity {
     private void prepare() {
         if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
         final boolean synthetic = labAvailable && pattern.isChecked();
-        if (synthetic && mode() != StreamPolicy.Mode.LAB) {
-            pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
+        final boolean useDirect = labAvailable && BuildConfig.DIRECT_UVC_AVAILABLE && directUvc.isChecked() && !synthetic;
+        if (!StreamPolicy.sourceAllowed(mode(), synthetic, BuildConfig.DIRECT_UVC_AVAILABLE, labAvailable)) {
+            pendingLabStart = false; put("Select Private Wi-Fi lab for a test source."); return;
         }
         int overlayMode = overlay.getSelectedItemPosition();
         if (overlayMode == 2 && chosenImage == null) {
@@ -514,7 +527,7 @@ public final class MainActivity extends Activity {
                     @Override public void waiting(String message) { if (generation == g) put(message); }
                     @Override public void ready(String message) { MainActivity.this.ready(g, message); }
                     @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
-                });
+                }, useDirect);
             MicrophoneSource audio = new MicrophoneSource();
             // Do not transmit microphone audio in a synthetic lab benchmark.
             if (synthetic) audio.mute();
@@ -567,8 +580,8 @@ public final class MainActivity extends Activity {
     private void requestStart() {
         if (state != State.READY || engine == null) return;
         final StreamPolicy.Mode m = mode();
-        if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
-            put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
+        if (!StreamPolicy.sourceAllowed(m, activeSynthetic, BuildConfig.DIRECT_UVC_AVAILABLE, labAvailable)) {
+            put("Test video may only be sent to the Private Wi-Fi lab."); return;
         }
         final String selectedServer = server.getText().toString();
         final String selectedKey = key.getText().toString();
@@ -582,7 +595,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
-                    || activeSynthetic || !selectedServer.equals(server.getText().toString())
+                    || activeSynthetic || BuildConfig.DIRECT_UVC_AVAILABLE || !selectedServer.equals(server.getText().toString())
                     || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
                 vault.save(m,selectedServer,selectedKey,labAvailable);
@@ -591,6 +604,16 @@ public final class MainActivity extends Activity {
     }
     private void launch(int g,String path) {
         if (g != generation || engine == null || state != State.READY) return;
+        if (BuildConfig.DIRECT_UVC_AVAILABLE) {
+            try {
+                String privatePath = StreamPolicy.endpoint(StreamPolicy.Mode.LAB, server.getText().toString(),
+                    key.getText().toString(), labAvailable);
+                if (!privatePath.equals(path)) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException ignored) {
+                put("The isolated test APK can only publish to the private lab.");
+                return;
+            }
+        }
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;

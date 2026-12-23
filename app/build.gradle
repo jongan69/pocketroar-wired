@@ -17,6 +17,15 @@ def labServer = providers.gradleProperty('wiredLabServer')
     .orElse(providers.environmentVariable('WIRED_LAB_SERVER')).orElse('rtmp://127.0.0.1:19355/live').get()
 def labKey = providers.gradleProperty('wiredLabKey')
     .orElse(providers.environmentVariable('WIRED_LAB_KEY')).orElse('wired-test').get()
+// The explicit alternative AAR is strictly a separate private engineering APK.
+def candidatePath = providers.gradleProperty('wiredDirectUvcAar').orNull
+def candidateDigest = providers.gradleProperty('wiredDirectUvcSha256').orNull
+if (candidatePath != null && !(candidateDigest ==~ /[0-9a-f]{64}/))
+  throw new GradleException('An explicit SHA-256 is required for the direct UVC candidate')
+if (candidatePath != null && debugFlag != 'true')
+  throw new GradleException('The direct UVC candidate requires the private debug lab')
+def sonyUvc = candidatePath != null ? file(candidatePath) : file('libs/UVCAndroid-sony-bulk-patched.aar')
+def expectedSonyUvc = candidatePath != null ? candidateDigest : '4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9'
 android {
   namespace 'com.pocketroar.wired'
   compileSdk 36
@@ -27,6 +36,8 @@ android {
     versionCode 1
     versionName '0.1.0-lab'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    manifestPlaceholders = [wiredAppLabel: 'PocketRoar Wired Lab']
+    buildConfigField 'boolean', 'DIRECT_UVC_AVAILABLE', candidatePath != null ? 'true' : 'false'
     buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
     buildConfigField 'String', 'WIRED_LAB_KEY', '""'
@@ -68,6 +79,10 @@ android {
       buildConfigField 'String','WIRED_LAB_KEY','""'
     }
     debug {
+      if (candidatePath != null) {
+        applicationIdSuffix '.perf'
+        manifestPlaceholders = [wiredAppLabel: 'PocketRoar Wired Perf Lab']
+      }
       buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
       buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
       buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
@@ -78,9 +93,14 @@ android {
     targetCompatibility JavaVersion.VERSION_17
   }
 }
+androidComponents {
+  beforeVariants(selector().withBuildType('release')) { variant ->
+    if (candidatePath != null) variant.enable = false
+  }
+}
 dependencies {
   implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
-  implementation files('libs/UVCAndroid-sony-bulk-patched.aar')
+  implementation files(sonyUvc)
   runtimeOnly 'androidx.core:core:1.13.1'
   runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
   runtimeOnly 'androidx.appcompat:appcompat:1.6.1'
@@ -92,8 +112,6 @@ dependencies {
 }
 
 // Local file dependencies are not covered by Gradle's Maven verification metadata.
-def sonyUvc = file('libs/UVCAndroid-sony-bulk-patched.aar')
-def expectedSonyUvc = '4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9'
 tasks.register('verifySonyUvc') {
   inputs.file(sonyUvc)
   doLast {

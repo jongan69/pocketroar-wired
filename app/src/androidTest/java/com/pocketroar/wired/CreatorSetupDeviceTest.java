@@ -14,6 +14,7 @@ import static org.junit.Assert.*;
 /** Device-only creator setup smoke; never opens the dashboard or starts a stream. */
 public final class CreatorSetupDeviceTest {
     @Test public void experimentalDestinationDoesNotReuseAnotherPlatformsCredentials() {
+        org.junit.Assume.assumeFalse(BuildConfig.DIRECT_UVC_AVAILABLE);
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         var prefs = inst.getTargetContext().getSharedPreferences("wired-ui", android.content.Context.MODE_PRIVATE);
         String originalPlatform = prefs.getString("platform", null);

@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 gradlew text eol=lf
 *.jar binary
+native/uvc-perf/*.patch -text whitespace=-blank-at-eol,cr-at-eol

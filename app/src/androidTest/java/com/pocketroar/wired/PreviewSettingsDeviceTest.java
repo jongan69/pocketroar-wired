@@ -15,6 +15,7 @@ import static org.junit.Assert.*;
 /** Real preview lifecycle; never starts a stream or saves test credentials. */
 public final class PreviewSettingsDeviceTest {
     @Test public void destinationCanChangeDuringPreviewButSyntheticCannotPublishPublicly() {
+        org.junit.Assume.assumeFalse(BuildConfig.DIRECT_UVC_AVAILABLE);
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

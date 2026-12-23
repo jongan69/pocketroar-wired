@@ -8,7 +8,7 @@
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
   <uses-feature android:name="android.hardware.usb.host" android:required="true" />
   <uses-feature android:name="android.hardware.camera.any" android:required="false" />
-  <application android:label="PocketRoar Wired Lab" android:icon="@drawable/ic_wired" android:theme="@style/Theme.PocketRoar"
+  <application android:label="${wiredAppLabel}" android:icon="@drawable/ic_wired" android:theme="@style/Theme.PocketRoar"
     android:allowBackup="false" android:usesCleartextTraffic="false">
     <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden"
       android:exported="true" android:screenOrientation="landscape">

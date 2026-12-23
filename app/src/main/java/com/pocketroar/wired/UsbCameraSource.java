@@ -15,6 +15,7 @@ import com.pedro.encoder.input.sources.OrientationForced;
 import com.pedro.encoder.input.sources.video.VideoSource;
 import com.serenegiant.usb.Size;
 import com.serenegiant.usb.UVCCamera;
+import com.serenegiant.usb.UVCParam;
 import com.serenegiant.utils.UVCUtils;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,13 +31,15 @@ final class UsbCameraSource extends VideoSource {
     private final Context context;
     private volatile String stage = "No USB camera detected.";
     private final Observer observer;
+    private final boolean directPreview;
     private volatile CameraHelper helper;
     private volatile boolean running;
     private volatile int selected = -1;
     private Surface pipe;
 
-    UsbCameraSource(Context context, Handler ui, Observer observer) {
+    UsbCameraSource(Context context, Handler ui, Observer observer, boolean directPreview) {
         this.context = context.getApplicationContext(); this.ui = ui; this.observer = observer;
+        this.directPreview = directPreview;
     }
 
     static String inspect(Context context) {
@@ -117,8 +120,20 @@ final class UsbCameraSource extends VideoSource {
                 CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
                 stage = "USB device opened; requesting " + profile.width() + "×" + profile.height() + " at 30 fps MJPEG.";
                 observer.waiting(stage);
-                h.openCamera(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, profile.width(),
-                    profile.height(), StreamPolicy.FPS, Collections.singletonList(StreamPolicy.FPS)));
+                Size size = new Size(UVCCamera.UVC_VS_FRAME_MJPEG, profile.width(),
+                    profile.height(), StreamPolicy.FPS, Collections.singletonList(StreamPolicy.FPS));
+                if (!directPreview) {
+                    h.openCamera(size);
+                } else {
+                    try {
+                        UVCParam param = new UVCParam(size,0);
+                        // Optional candidate AAR adds this method; never probe hidden Android APIs.
+                        UVCParam.class.getMethod("setDirectPreviewOnly",boolean.class).invoke(param,true);
+                        h.openCamera(param);
+                    } catch (ReflectiveOperationException e) {
+                        unavailable("Direct UVC candidate API missing. Reconnect with standard preview.");
+                    }
+                }
             }
             @Override public void onCameraOpen(UsbDevice d) {
                 if (!current(d)) return;
@@ -139,7 +154,7 @@ final class UsbCameraSource extends VideoSource {
                         ui.post(() -> {
                             if (!current(d)) return;
                             h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW);
-                            observer.ready(profile.label() + " USB frame received: " + real.width + "×" + real.height + " at " + real.fps + " fps (negotiated); output 720p30.");
+                            observer.ready(profile.label() + (directPreview ? " direct USB frame received: " : " USB frame received: ") + real.width + "×" + real.height + " at " + real.fps + " fps (negotiated); output 720p30.");
                         });
                     }, UVCCamera.PIXEL_FORMAT_RAW);
                     h.startPreview();

@@ -1,0 +1,169 @@
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/java/com/herohan/uvcapp/CameraInternal.java b/third_party/UVCAndroid/libuvccamera/src/main/java/com/herohan/uvcapp/CameraInternal.java
+index 50bbe6f..a4f8df2 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/java/com/herohan/uvcapp/CameraInternal.java
++++ b/third_party/UVCAndroid/libuvccamera/src/main/java/com/herohan/uvcapp/CameraInternal.java
+@@ -40,6 +40,8 @@ final class CameraInternal implements ICameraInternal {
+     private final UsbControlBlock mCtrlBlock;
+ 
+     private ICameraRendererHolder mRendererHolder;
++    private boolean mDirectPreviewOnly;
++    private Surface mDirectPreviewSurface;
+     private volatile boolean mIsPreviewing = false;
+ 
+     /**
+@@ -57,6 +59,10 @@ final class CameraInternal implements ICameraInternal {
+         mWeakContext = new WeakReference<Context>(context);
+         mCtrlBlock = ctrlBlock;
+ 
++        createRenderer();
++    }
++
++    private void createRenderer() {
+         mRendererHolder = new CameraRendererHolder(mFrameWidth, mFrameHeight, new RendererHolderCallback() {
+             @Override
+             public void onPrimarySurfaceCreate(Surface surface) {
+@@ -129,7 +135,7 @@ final class CameraInternal implements ICameraInternal {
+             }
+ 
+             // Preview size may changed, so set the resolution and reinitialize video encoder and audio encoder of VideoCapture
+-            mVideoCapture.setResolution(getPreviewSize());
++            if (mVideoCapture != null) mVideoCapture.setResolution(getPreviewSize());
+         } catch (final Exception e) {
+             Log.e(TAG, "setPreviewSize:", e);
+             // unexpectedly #setPreviewSize failed
+@@ -154,7 +160,15 @@ final class CameraInternal implements ICameraInternal {
+     @Override
+     public void addSurface(final Object surface, final boolean isRecordable) {
+         if (DEBUG) Log.d(TAG, "addSurface:surface=" + surface);
+-        if (mRendererHolder != null) {
++        if (mDirectPreviewOnly) {
++            synchronized (CameraInternal.class) {
++                if (!(surface instanceof Surface) || isRecordable || mIsPreviewing ||
++                        (mDirectPreviewSurface != null && mDirectPreviewSurface != surface)) {
++                    throw new IllegalStateException("Direct preview accepts exactly one non-recording Surface before start");
++                }
++                mDirectPreviewSurface = (Surface) surface;
++            }
++        } else if (mRendererHolder != null) {
+             mRendererHolder.addSlaveSurface(surface.hashCode(), surface, isRecordable);
+         }
+     }
+@@ -162,7 +176,15 @@ final class CameraInternal implements ICameraInternal {
+     @Override
+     public void removeSurface(final Object surface) {
+         if (DEBUG) Log.d(TAG, "removeSurface:surface=" + surface);
+-        if (mRendererHolder != null) {
++        if (mDirectPreviewOnly) {
++            synchronized (CameraInternal.class) {
++                if (mDirectPreviewSurface == surface) {
++                    if (mUVCCamera != null && mIsPreviewing) mUVCCamera.stopPreview();
++                    mIsPreviewing = false;
++                    mDirectPreviewSurface = null;
++                }
++            }
++        } else if (mRendererHolder != null) {
+             mRendererHolder.removeSlaveSurface(surface.hashCode());
+         }
+     }
+@@ -215,7 +237,9 @@ final class CameraInternal implements ICameraInternal {
+                 mUVCCamera.destroy(true);
+                 mUVCCamera = null;
+             }
+-            mRendererHolder.removeSlaveSurfaceAll();
++            mIsPreviewing = false;
++            mDirectPreviewSurface = null;
++            if (mRendererHolder != null) mRendererHolder.removeSlaveSurfaceAll();
+         }
+     }
+ 
+@@ -224,7 +248,8 @@ final class CameraInternal implements ICameraInternal {
+                                ImageCaptureConfig imageCaptureConfig,
+                                VideoCaptureConfig videoCaptureConfig) {
+         resetUVCCamera();
+-        if (DEBUG) Log.d(TAG, "openUVCCamera: " + this);
++        mDirectPreviewOnly = param.isDirectPreviewOnly();
++        if (DEBUG) Log.d(TAG, "openUVCCamera: directPreviewOnly=" + mDirectPreviewOnly);
+         try {
+             int result = 0;
+             synchronized (CameraInternal.class) {
+@@ -242,10 +267,18 @@ final class CameraInternal implements ICameraInternal {
+             }
+             if (DEBUG) Log.i(TAG, "supportedSize:" + mUVCCamera.getSupportedSize());
+ 
+-            setPreviewConfig(previewConfig);
+-
+-            createImageCapture(imageCaptureConfig);
+-            mVideoCapture = new VideoCapture(mRendererHolder, videoCaptureConfig, getPreviewSize());
++            if (mDirectPreviewOnly) {
++                // Wired owns composition, H.264/AAC and preview. Do not configure
++                // CameraInternal's unused recording encoders, AudioRecord, or EGL fanout.
++                if (mImageCapture != null) { mImageCapture.release(); mImageCapture = null; }
++                if (mVideoCapture != null) { mVideoCapture.release(); mVideoCapture = null; }
++                if (mRendererHolder != null) { mRendererHolder.release(); mRendererHolder = null; }
++            } else {
++                if (mRendererHolder == null) createRenderer();
++                setPreviewConfig(previewConfig);
++                createImageCapture(imageCaptureConfig);
++                mVideoCapture = new VideoCapture(mRendererHolder, videoCaptureConfig, getPreviewSize());
++            }
+ 
+             processOnCameraOpen();
+         } catch (Exception e) {
+@@ -289,6 +322,8 @@ final class CameraInternal implements ICameraInternal {
+                 closed = true;
+             }
+ 
++            mIsPreviewing = false;
++            mDirectPreviewSurface = null;
+             if (closed) {
+                 processOnCameraClose();
+             }
+@@ -312,12 +347,16 @@ final class CameraInternal implements ICameraInternal {
+ 
+ //				mUVCCamera.setFrameCallback(mIFrameCallback, UVCCamera.PIXEL_FORMAT_YUV);
+ 
+-            final Size size = mUVCCamera.getPreviewSize();
+-            if (size != null) {
+-                updateRendererSize(size.width, size.height);
++            if (mDirectPreviewOnly) {
++                if (mDirectPreviewSurface == null || !mDirectPreviewSurface.isValid()) {
++                    throw new IllegalStateException("Direct preview Surface is not valid");
++                }
++                mUVCCamera.setPreviewDisplay(mDirectPreviewSurface);
++            } else {
++                final Size size = mUVCCamera.getPreviewSize();
++                if (size != null) updateRendererSize(size.width, size.height);
++                mUVCCamera.setPreviewDisplay(mRendererHolder.getPrimarySurface());
+             }
+-
+-            mUVCCamera.setPreviewDisplay(mRendererHolder.getPrimarySurface());
+             mUVCCamera.startPreview();
+ 
+             mIsPreviewing = true;
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/java/com/serenegiant/usb/UVCParam.java b/third_party/UVCAndroid/libuvccamera/src/main/java/com/serenegiant/usb/UVCParam.java
+index 419a49f..9c43c70 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/java/com/serenegiant/usb/UVCParam.java
++++ b/third_party/UVCAndroid/libuvccamera/src/main/java/com/serenegiant/usb/UVCParam.java
+@@ -12,6 +12,11 @@ public class UVCParam implements Cloneable {
+      * Enable some quirks to resolve specific issues
+      */
+     private int quirks;
++    // PocketRoar: one consumer Surface, no internal still/recording pipeline.
++    private boolean directPreviewOnly;
++
++    public boolean isDirectPreviewOnly() { return directPreviewOnly; }
++    public void setDirectPreviewOnly(boolean enabled) { directPreviewOnly = enabled; }
+ 
+     public UVCParam() {
+     }
+@@ -43,7 +48,9 @@ public class UVCParam implements Cloneable {
+         try {
+             return super.clone();
+         } catch (CloneNotSupportedException e) {
+-            return new UVCParam(previewSize, quirks);
++            UVCParam copy = new UVCParam(previewSize, quirks);
++            copy.setDirectPreviewOnly(directPreviewOnly);
++            return copy;
+         }
+     }
+ }
