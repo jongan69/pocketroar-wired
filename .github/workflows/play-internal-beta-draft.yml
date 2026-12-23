@@ -98,7 +98,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      PLAY_INTERNAL_BETA_DRAFT_ENABLED: ${{ vars.PLAY_INTERNAL_BETA_DRAFT_ENABLED }}
+      PLAY_INTERNAL_BETA_OBSERVE_ENABLED: ${{ vars.PLAY_INTERNAL_BETA_OBSERVE_ENABLED }}
       PLAY_UPLOAD_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -108,7 +108,7 @@ jobs:
       - name: Confirm protected observation scope
         run: |
           set -euo pipefail
-          [[ "$PLAY_INTERNAL_BETA_DRAFT_ENABLED" == true ]]
+          [[ "$PLAY_INTERNAL_BETA_OBSERVE_ENABLED" == true ]]
           python3 tools/play_internal_beta_draft.py protected-observe-preflight --expected-commit "$EXPECTED_COMMIT" --confirmation "$PLAY_BETA_CONFIRMATION"
       - id: auth
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77

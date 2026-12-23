@@ -32,9 +32,9 @@ def source_version(root):
     return code, name
 
 
-def checked_config(cfg):
+def checked_config(cfg, observe=False):
     require(cfg.get("schemaVersion") == 1 and cfg.get("package") == PACKAGE and
-            cfg.get("track") == TRACK and cfg.get("enabled") is True and
+            cfg.get("track") == TRACK and cfg.get("observationEnabled" if observe else "enabled") is True and
             all(cfg.get(k) is False for k in ("productionEnabled", "closedTestingEnabled", "promotionEnabled")),
             "Separate internal beta automation is disabled or scope is unsafe")
     b = cfg.get("bootstrap", {})
@@ -53,8 +53,9 @@ def preflight(root, a, env, protected=False, observe=False):
             a.confirmation == (OBSERVE_CONFIRMATION if observe else CONFIRMATION),
             "Exact owner-dispatched main internal beta workflow required")
     if protected:
-        require(env.get("PLAY_INTERNAL_BETA_DRAFT_ENABLED") == "true", "Protected internal beta environment disabled")
-    b = checked_config(json.loads((root / "docs/play-internal-beta-automation.json").read_text()))
+        key = "PLAY_INTERNAL_BETA_OBSERVE_ENABLED" if observe else "PLAY_INTERNAL_BETA_DRAFT_ENABLED"
+        require(env.get(key) == "true", "Protected internal beta environment disabled")
+    b = checked_config(json.loads((root / "docs/play-internal-beta-automation.json").read_text()), observe=observe)
     if protected:
         require(env.get("PLAY_UPLOAD_CERT_SHA256") == b["uploadCertificateSha256"],
                 "Protected upload certificate does not match approved initial upload key")

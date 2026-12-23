@@ -13,5 +13,6 @@
     "testingAccessConfigured": false,
     "testingAccessReference": "",
     "uploadCertificateSha256": "2fd716fc9406ce77a852fb253fc03b400a4a27913ad16269bfb2cd90cd1e5c8d"
-  }
+  },
+  "observationEnabled": false
 }
