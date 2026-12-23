@@ -77,7 +77,7 @@ final class NetworkPressureMonitor {
     /** The operator may explicitly request one bounded lower target. No
      * automatic adaptation or increase; return 0 when evidence is stale. */
     int lowerTarget(long now,int currentVideoBps) {
-        if(unavailable||now<0||now<lastPoll||lastFresh<0||now<lastFresh||now-lastFresh>STATS_MAX_AGE_MS||
+        if(unavailable||queueDelay<0||now<0||now<lastPoll||lastFresh<0||now<lastFresh||now-lastFresh>STATS_MAX_AGE_MS||
            (status!=Status.CONGESTED&&status!=Status.AUDIO_DROPS)||
            (lastRequest>=0&&!elapsed(now,lastRequest,REQUEST_COOLDOWN_MS))||currentVideoBps<=MIN_VIDEO_BPS)return 0;
         long proposed=(currentVideoBps*3L/4L)/100_000L*100_000L;

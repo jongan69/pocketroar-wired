@@ -67,6 +67,15 @@ public final class NetworkPressureMonitorTest {
         assertEquals(0,m.lowerTarget(7000,TARGET));
     }
 
+    @Test public void invalidQueueKeepsAudioWarningButDoesNotAuthorizeBitrateChange(){
+        NetworkPressureMonitor m=new NetworkPressureMonitor();
+        sample(m,0,0,0,0);
+        assertEquals(NetworkPressureMonitor.Status.AUDIO_DROPS,m.observe(1000,1000,-1,TARGET,0,1));
+        assertEquals(0,m.lowerTarget(1000,TARGET));
+        assertEquals(NetworkPressureMonitor.Status.AUDIO_DROPS,sample(m,2000,0,0,1));
+        assertEquals(2_600_000,m.lowerTarget(2000,TARGET));
+    }
+
     @Test public void transientSingleVideoDropDoesNotMisrepresentOngoingCongestion(){
         NetworkPressureMonitor m=new NetworkPressureMonitor();
         sample(m,0,0,0,0);sample(m,4000,0,0,0);
