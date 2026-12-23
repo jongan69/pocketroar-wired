@@ -24,8 +24,8 @@ android {
     applicationId 'com.pocketroar.wired'
     minSdk 26
     targetSdk 36
-    versionCode 1
-    versionName '0.1.0-lab'
+    versionCode 2
+    versionName '0.1.0-internal'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'

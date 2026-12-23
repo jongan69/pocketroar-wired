@@ -1,0 +1,43 @@
+name: Qualify internal test candidate (unsigned only)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/play-internal-candidate.yml'
+      - 'tools/qualify_internal_candidate.py'
+      - 'tools/test_play_internal_candidate.py'
+      - 'app/build.gradle'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualification:
+    if: github.repository == 'jongan69/pocketroar-wired' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/release-test-gates.yml
+  unsigned-internal-candidate:
+    if: github.repository == 'jongan69/pocketroar-wired' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Build exact non-debuggable internal version; no signing or distribution
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p 'test_play_*.py' -v
+          bash tools/build_play_package.sh
+          python3 tools/qualify_internal_candidate.py \
+            --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json" \
+            --aab app/build/outputs/bundle/release/app-release.aab \
+            --version-code 2 --version-name 0.1.0-internal \
+            --source-commit "$GITHUB_SHA" --ci-run-id "$GITHUB_RUN_ID"
+      # Intentionally no actions/upload-artifact, signing, protected environment,
+      # OIDC, Google publisher call, owner account assertion, tag or promotion.
+      # PR run qualifies its merge candidate; dispatch on main qualifies exact main.
