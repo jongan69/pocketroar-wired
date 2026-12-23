@@ -45,6 +45,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(info["versionCode"],2)
         for xml in [XML.replace('android:targetSdkVersion="36"','android:targetSdkVersion="35"'),
                     XML.replace('android:allowBackup="false"','android:allowBackup="true"'),
+                    XML.replace('android:label="PocketRoar Wired"','android:label="PocketRoar Wired Lab"'),
                     XML.replace('<application ','<application android:debuggable="true" '),
                     XML.replace('<uses-feature','<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-feature')]:
             with self.assertRaises(ValueError):
