@@ -1,0 +1,23 @@
+name: Release candidate test qualification
+on:
+  workflow_call:
+  workflow_dispatch:
+  # Exercise the reusable call graph whenever the gate itself changes.
+  pull_request:
+    paths:
+      - '.github/workflows/release-test-gates.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fast-regression:
+    uses: ./.github/workflows/verify.yml
+    with:
+      # The protected release workflow separately requires the unsigned Play
+      # release unit/lint/AAB/APK package verification; don't re-build it here.
+      omit_release_apk: true
+  portable-android:
+    uses: ./.github/workflows/portable-media.yml
+    with:
+      release_gate: true

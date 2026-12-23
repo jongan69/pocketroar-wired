@@ -1,5 +1,11 @@
 name: Portable Android media lab
 on:
+  workflow_call:
+    inputs:
+      release_gate:
+        description: Require both portable API levels for the exact release candidate
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       device:
@@ -17,11 +23,11 @@ jobs:
   managed-emulator:
     # Explicitly opt in to a standard GitHub-hosted emulator. Never reserve a
     # Firebase/DDP physical device or consume Google cloud billing here.
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'portable-media-emulator')
+    if: inputs.release_gate == true || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'portable-media-emulator')
     strategy:
       fail-fast: false
       matrix:
-        device: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.device) || '["wiredApi34","wiredApi36"]') }}
+        device: ${{ fromJSON(inputs.release_gate == true && '["wiredApi34","wiredApi36"]' || github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.device) || '["wiredApi34","wiredApi36"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -48,6 +54,10 @@ jobs:
             -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
             -Pandroid.testInstrumentationRunnerArguments.annotation=com.pocketroar.wired.PortableMediaLab \
             -PwiredDebugMode=true -PwiredLabServer=rtmp://127.0.0.1:19355/live -PwiredLabKey=wired-test
+      - name: Require exact non-skipped portable test evidence
+        env:
+          DEVICE_NAME: ${{ matrix.device }}
+        run: python3 tools/verify_portable_test_reports.py "app/build/outputs/androidTest-results/managedDevice/debug/$DEVICE_NAME"
       - name: Retain synthetic test reports only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -12,7 +12,7 @@ AGP manages and provisions two local AOSP virtual devices, wiredApi34 and wiredA
   -PwiredDebugMode=true -PwiredLabServer=rtmp://127.0.0.1:19355/live -PwiredLabKey=wired-test
 ```
 
-Use wiredApi36 for the newer API. On headless CI use the official SwiftShader flag. The opt-in Portable Android media lab GitHub Actions workflow targets a standard Linux runner (requires KVM), no Google cloud credentials or device-farm calls. Dispatch runs the selected API; a PR labeled portable-media-emulator runs both APIs independently; ordinary CI still compiles the instrumentation APK. Reports are synthetic only, not actual camera artifacts or credentials. Confirm GitHub runner eligibility/cost before dispatch; no paid larger runner or remote services.
+Use wiredApi36 for the newer API. On headless CI use the official SwiftShader flag. The opt-in Portable Android media lab GitHub Actions workflow targets a standard Linux runner (requires KVM), no Google cloud credentials or device-farm calls. Dispatch runs the selected API; a PR labeled portable-media-emulator runs both APIs independently; ordinary CI still compiles the instrumentation APK. The reusable [release test gate](RELEASE_TEST_GATES.md) requires both APIs once on the exact release candidate; it verifies exact successful XML cases and is separate from Play package signing or distribution. Reports are synthetic only, not actual camera artifacts or credentials. Confirm GitHub runner eligibility/cost before dispatch; no paid larger runner or remote services.
 
 ## Google hosted options (official documentation as of December 2026)
 
