@@ -7,6 +7,8 @@ def prepareNotices = tasks.register("prepareBundledNotices", Sync) {
   from(rootProject.file("licenses")) { into("legal/licenses") }
   from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
   from(rootProject.file("LICENSE")) { into("legal") }
+  from(rootProject.file("docs/RECIPIENT_NATIVE_REBUILD.md")) { into("legal") }
+  from(rootProject.file("docs/runtime-license-inventory.json")) { into("legal") }
 }
 
 // These defaults are disposable loopback fixtures, not provider credentials.
@@ -102,3 +104,6 @@ tasks.register('verifySonyUvc') {
   }
 }
 tasks.named('preBuild').configure { dependsOn('verifySonyUvc', prepareNotices) }
+
+// Exact resolved runtime attribution and original dependency notices.
+apply from: rootProject.file("gradle/runtime-notices.gradle")

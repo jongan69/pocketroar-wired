@@ -21,4 +21,22 @@ This software is based in part on the work of the Independent JPEG Group. No thi
 
 No portions of either competing Android app were copied. Brand and platform names describe compatibility only.
 
-The application build includes these original notices and license files in its legal assets. This is necessary but does not constitute a complete binary-license audit: review the resolved runtime graph and corresponding source/relink requirements before release.
+The application build includes these original notices and license files in its
+legal assets, with a local Open-source notices screen. The actual resolved
+release runtime graph is enumerated in [runtime-license-inventory.json](docs/runtime-license-inventory.json),
+with exact Maven coordinates, license families, and upstream sources (85
+selected entries including metadata/BOM modules for this candidate).
+The build compares the actual graph against that inventory, collects
+original LICENSE/NOTICE/COPYING/copyright/third-party text from the actual
+resolved strictly hash-pinned JARs/AARs and nested Java archives, and
+deduplicates these by SHA256 with provenance per artifact. The exact index
+and text hashes are packaged and checked independently in the release APK
+and AAB. AndroidX, Kotlin, Kotlinx, Ktor, Guava, SLF4J and Bouncy Castle
+are explicit runtime dependencies, not assumed covered by the RootEncoder
+notice. The MIT-style dependencies require their original license text;
+the Apache and Mulan license texts are bundled alongside any original
+artifact notices. Native UVC is separately pinned with [corresponding
+source and recipient rebuild](docs/RECIPIENT_NATIVE_REBUILD.md).
+This technical inventory and packaging proof is not legal certification;
+review distribution terms, applicability and source availability before
+distribution and whenever dependencies change.

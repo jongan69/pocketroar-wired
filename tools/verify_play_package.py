@@ -125,6 +125,48 @@ def gate_approved(gate, manifest, expected_code):
     require(isinstance(gate.get("ownerApprovalReference"),str) and gate["ownerApprovalReference"].strip(),
             "Exact owner review reference required")
 
+def verify_runtime_legal(root, runtime_dir):
+    expected_file=root/"docs/runtime-license-inventory.json"
+    expected=json.loads(expected_file.read_text())
+    index=json.loads((runtime_dir/"index.json").read_text())
+    require(expected.get("schemaVersion")==index.get("schemaVersion")==1,"Runtime inventory schema mismatch")
+    declared={item["coordinate"]:(item["license"],item["source"]) for item in expected["components"]}
+    components=index["components"]
+    actual={item["coordinate"]:(item["license"],item["source"]) for item in components}
+    require(len(actual)==len(components)==len(expected["components"]) and actual==declared,"Runtime license coverage mismatch")
+    # Independent digest check against exact Gradle dependency verification metadata.
+    metadata=ET.parse(root/"gradle/verification-metadata.xml").getroot()
+    ns={"v":"https://schema.gradle.org/dependency-verification"}
+    pins={}
+    for c in metadata.findall(".//v:component",ns):
+        coordinate=":".join(c.get(k) for k in ("group","name","version"))
+        for a in c.findall("v:artifact",ns):
+            pins[(coordinate,a.get("name"))]={v.get("value") for v in a.findall("v:sha256",ns)}
+    used=set()
+    for component in components:
+        coordinate=component["coordinate"]
+        artifacts=component["artifacts"]
+        require(component["metadataOnly"]==(not artifacts),"Wrong metadata-only runtime record")
+        if not component["metadataOnly"]:
+            if component["license"] in ("Apache-2.0","MulanPSL-2.0"):
+                require(component.get("licenseText") in ("licenses/RootEncoder-Apache-2.0.txt","licenses/Hutool-Mulan-PSL-2.0.txt") and
+                    (root/component["licenseText"]).is_file(),"Missing license family text")
+            else:
+                require(any("license" in n["entry"].lower() for a in artifacts for n in a["notices"]),"Missing original runtime license text")
+        for a in artifacts:
+            require(a["sha256"] in pins.get((coordinate,a["file"]),set()),"Unpinned resolved runtime artifact digest: "+coordinate)
+            for item in a["notices"]:
+                h=item["sha256"]
+                require(re.fullmatch(r"[0-9a-f]{64}",h) is not None,"Invalid original notice hash")
+                path=runtime_dir/"texts"/(h+".txt")
+                require(path.is_file() and sha256(path.read_bytes())==h,"Missing or altered original notice")
+                used.add(h)
+    require(used==set(index["textSha256"]),"Runtime original text coverage mismatch")
+    actual_texts={p.name for p in (runtime_dir/"texts").iterdir() if p.is_file()}
+    require(actual_texts=={h+".txt" for h in used},"Unexpected runtime text output")
+    require(used,"No original runtime notices were extracted")
+    return {"runtime/"+str(p.relative_to(runtime_dir)):p.read_bytes() for p in runtime_dir.rglob("*") if p.is_file()}
+
 def run(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True).stdout
 
@@ -137,6 +179,7 @@ def main():
     p.add_argument("--zipalign", type=pathlib.Path, required=True)
     p.add_argument("--repo-root", type=pathlib.Path, default=pathlib.Path("."))
     p.add_argument("--expected-version-code", type=int)
+    p.add_argument("--runtime-notices",type=pathlib.Path,required=True)
     p.add_argument("--require-store-ready", action="store_true")
     args = p.parse_args()
     root = args.repo_root
@@ -146,6 +189,8 @@ def main():
             "Release BuildConfig exposes lab mode or values")
     notices = {str(x.relative_to(root)):x.read_bytes() for x in (root / "licenses").rglob("*") if x.is_file()}
     notices.update({n:(root/n).read_bytes() for n in ("LICENSE","THIRD_PARTY_NOTICES.md")})
+    notices.update({n:(root/"docs"/n).read_bytes() for n in ("RECIPIENT_NATIVE_REBUILD.md","runtime-license-inventory.json")})
+    notices.update(verify_runtime_legal(root,args.runtime_notices))
     require(len(notices)>=11, "Incomplete existing legal bundle")
     with zipfile.ZipFile(root/"app/libs/UVCAndroid-sony-bulk-patched.aar") as z:
         expected_native = native_inventory(z,"jni/")

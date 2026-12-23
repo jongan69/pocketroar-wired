@@ -1,0 +1,106 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+// Inventory exactly the release runtime graph, not build/test dependencies.
+def reviewed = rootProject.file("docs/runtime-license-inventory.json")
+def releaseRuntime = configurations.named("releaseRuntimeClasspath")
+def outDir = layout.buildDirectory.dir("generated/pocketroarRuntimeNotices")
+def digest = { byte[] contents ->
+    MessageDigest.getInstance("SHA-256").digest(contents).encodeHex().toString()
+}
+def legalEntry = { String name ->
+    def basename = name.tokenize("/").last()
+    basename ==~ /(?i)(license|notice|copying|copyright|third[-_]?party|dependencies)([-_.].*)?/ &&
+        !(basename ==~ /(?i).*\.(class|jar|so|dex|png|jpg|gif|xml)$/)
+}
+def task = tasks.register("prepareRuntimeNotices") {
+    inputs.file reviewed
+    inputs.files releaseRuntime
+    outputs.dir outDir
+    doLast {
+        def declared = new JsonSlurper().parse(reviewed)
+        def expected = declared.components.collectEntries { [(it.coordinate): it.license] }
+        def sources = declared.components.collectEntries { [(it.coordinate): it.source] }
+        if (declared.schemaVersion != 1 || expected.size() != declared.components.size())
+            throw new GradleException("Malformed reviewed runtime license inventory")
+        def config = releaseRuntime.get()
+        def selected = config.incoming.resolutionResult.allComponents.collect { it.id }
+            .findAll { it instanceof ModuleComponentIdentifier }
+            .collect { "${it.group}:${it.module}:${it.version}".toString() }.toSorted().unique()
+        if (selected != expected.keySet().toList().sort())
+            throw new GradleException("Runtime license review required; missing=" +
+                (selected - expected.keySet()) + ", stale=" + (expected.keySet() - selected))
+        def out = outDir.get().asFile
+        project.delete(out)
+        out.mkdirs()
+        def texts = new File(out,"texts")
+        texts.mkdirs()
+        def records = selected.collectEntries { [(it): [coordinate:it, license:expected[it], source:sources[it], artifacts:[]]] }
+        def used = [:]
+        def save = { String name, byte[] content, List entries ->
+            if (content.length == 0 || content.length > 512000)
+                throw new GradleException("Unbounded legal resource: " + name)
+            def hash = digest(content)
+            def target = new File(texts,hash+".txt")
+            if (!target.exists()) target.bytes = content
+            if (!Arrays.equals(target.bytes,content)) throw new GradleException("Legal text hash collision")
+            entries.add([entry:name, sha256:hash])
+            used[hash] = true
+        }
+        config.resolvedConfiguration.resolvedArtifacts.toList().sort { a,b ->
+            (a.moduleVersion.id.toString()+":"+a.file.name) <=> (b.moduleVersion.id.toString()+":"+b.file.name)
+        }.each { artifact ->
+            def id = artifact.moduleVersion.id.toString()
+            if (!records.containsKey(id)) throw new GradleException("Unexpected runtime artifact: "+id)
+            def file = artifact.file
+            def found = []
+            if (file.name.endsWith(".aar") || file.name.endsWith(".jar")) {
+                new ZipFile(file).withCloseable { zip ->
+                    zip.entries().toList().sort { it.name }.each { entry ->
+                        if (!entry.directory && legalEntry(entry.name)) {
+                            if (entry.size > 512000) throw new GradleException("Unbounded legal entry")
+                            zip.getInputStream(entry).withCloseable { save(entry.name,it.readNBytes(512001),found) }
+                        }
+                        if (!entry.directory && entry.name.endsWith(".jar") && file.name.endsWith(".aar")) {
+                            zip.getInputStream(entry).withCloseable { inner ->
+                                new ZipInputStream(inner).withCloseable { nested ->
+                                    def item
+                                    while ((item=nested.nextEntry)!=null) {
+                                        if (!item.directory && legalEntry(item.name))
+                                            save(entry.name+"!/"+item.name,nested.readNBytes(512001),found)
+                                        nested.closeEntry()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            def original=found.sort { it.entry }
+            if (expected[id] in ["MIT","Bouncy Castle License"] && !original.any { it.entry ==~ /(?i).*license.*/ })
+                throw new GradleException("Exact upstream license text missing for "+id+"; review before distribution")
+            records[id].artifacts.add([file:file.name,sha256:digest(file.bytes),notices:original])
+        }
+        def common = [ "Apache-2.0":"licenses/RootEncoder-Apache-2.0.txt",
+                       "MulanPSL-2.0":"licenses/Hutool-Mulan-PSL-2.0.txt" ]
+        records.values().each { entry ->
+            entry.metadataOnly=entry.artifacts.isEmpty()
+            if (common.containsKey(entry.license)) entry.licenseText=common[entry.license]
+            if (!entry.metadataOnly && !common.containsKey(entry.license) &&
+                !entry.artifacts.any { a -> a.notices.any { n -> n.entry ==~ /(?i).*license.*/ } })
+                throw new GradleException("Missing actual original license for "+entry.coordinate)
+        }
+        def index=[schemaVersion:1,components:records.values().toList(),textSha256:used.keySet().toList().sort(),
+                   scope:"Exact resolved release runtime; local UVC source and notices separately bundled."]
+        new File(out,"index.json").setText(JsonOutput.prettyPrint(JsonOutput.toJson(index))+"\n","UTF-8")
+        println("Runtime notices: "+records.size()+" selected coordinates; "+used.size()+" distinct original legal texts")
+    }
+}
+tasks.named("prepareBundledNotices").configure {
+    dependsOn task
+    from(outDir) { into("legal/runtime") }
+}

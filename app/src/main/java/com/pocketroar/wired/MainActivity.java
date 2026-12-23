@@ -297,6 +297,14 @@ public final class MainActivity extends Activity {
             catch (RuntimeException ignored) { put(getString(R.string.privacy_policy_open_failed)); }
         });
 
+        Button openSourceNotices = button("Open-source notices");
+        openSourceNotices.setId(R.id.open_source_notices);
+        addSpaced(options,openSourceNotices,4);
+        openSourceNotices.setOnClickListener(v -> {
+            if (engine != null) { put("Stop the current session before opening notices."); return; }
+            LegalNotices.open(this);
+        });
+
         connect.setOnClickListener(v -> {
             pendingLabStart = false;
             if (missingPermission()) {

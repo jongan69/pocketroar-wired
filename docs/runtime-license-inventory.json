@@ -1,0 +1,431 @@
+{
+  "schemaVersion": 1,
+  "sourceEvidence": "GitHub Actions run 51313064792 releaseRuntimeClasspath",
+  "components": [
+    {
+      "coordinate": "androidx.activity:activity:1.6.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.annotation:annotation-experimental:1.4.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.annotation:annotation-jvm:1.10.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.annotation:annotation:1.10.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.appcompat:appcompat-resources:1.6.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.appcompat:appcompat:1.6.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.arch.core:core-common:2.2.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.arch.core:core-runtime:2.2.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.asynclayoutinflater:asynclayoutinflater:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.collection:collection:1.1.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.concurrent:concurrent-futures:1.1.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.coordinatorlayout:coordinatorlayout:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.core:core-ktx:1.13.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.core:core:1.13.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.cursoradapter:cursoradapter:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.customview:customview:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.documentfile:documentfile:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.drawerlayout:drawerlayout:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.emoji2:emoji2-views-helper:1.2.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.emoji2:emoji2:1.2.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.fragment:fragment:1.3.6",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.interpolator:interpolator:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.legacy:legacy-support-core-ui:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.legacy:legacy-support-core-utils:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.legacy:legacy-support-v4:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-common:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-livedata-core:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-livedata:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-process:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-runtime:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-viewmodel:2.6.2",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.loader:loader:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.localbroadcastmanager:localbroadcastmanager:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.media:media:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.print:print:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.profileinstaller:profileinstaller:1.3.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.resourceinspection:resourceinspection-annotation:1.0.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.savedstate:savedstate:1.2.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.slidingpanelayout:slidingpanelayout:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.startup:startup-runtime:1.1.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.tracing:tracing:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.vectordrawable:vectordrawable:1.1.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.versionedparcelable:versionedparcelable:1.1.1",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "androidx.viewpager:viewpager:1.0.0",
+      "license": "Apache-2.0",
+      "source": "https://android.googlesource.com/platform/frameworks/support/"
+    },
+    {
+      "coordinate": "cn.hutool:hutool-core:5.8.35",
+      "license": "MulanPSL-2.0",
+      "source": "https://github.com/dromara/hutool/tree/ced8bf817ab4448e9b1162af6ce697cef8640827"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:common:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:encoder:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:library:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:rtmp:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:rtsp:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:srt:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:udp:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.github.pedroSG94.RootEncoder:whip:2.8.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/pedroSG94/RootEncoder/tree/2.8.2"
+    },
+    {
+      "coordinate": "com.google.guava:listenablefuture:1.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/google/guava"
+    },
+    {
+      "coordinate": "io.ktor:ktor-http-jvm:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-http:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-io-jvm:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-io:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-network-jvm:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-network-tls-jvm:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-network-tls:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-network:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-utils-jvm:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "io.ktor:ktor-utils:3.5.2",
+      "license": "Apache-2.0",
+      "source": "https://github.com/ktorio/ktor"
+    },
+    {
+      "coordinate": "org.bouncycastle:bcpkix-jdk15to18:1.84",
+      "license": "Bouncy Castle License",
+      "source": "https://www.bouncycastle.org/about/license/"
+    },
+    {
+      "coordinate": "org.bouncycastle:bcprov-jdk15to18:1.84",
+      "license": "Bouncy Castle License",
+      "source": "https://www.bouncycastle.org/about/license/"
+    },
+    {
+      "coordinate": "org.bouncycastle:bctls-jdk15to18:1.84",
+      "license": "Bouncy Castle License",
+      "source": "https://www.bouncycastle.org/about/license/"
+    },
+    {
+      "coordinate": "org.bouncycastle:bcutil-jdk15to18:1.84",
+      "license": "Bouncy Castle License",
+      "source": "https://www.bouncycastle.org/about/license/"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlin:kotlin-stdlib:2.3.21",
+      "license": "Apache-2.0",
+      "source": "https://github.com/JetBrains/kotlin"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm:0.9.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx-io"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx-io"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-io-core-jvm:0.9.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx-io"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-io-core:0.9.1",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx-io"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-serialization-bom:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-serialization-core:1.11.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "coordinate": "org.jetbrains:annotations:23.0.0",
+      "license": "Apache-2.0",
+      "source": "https://github.com/JetBrains/java-annotations"
+    },
+    {
+      "coordinate": "org.slf4j:slf4j-api:2.0.18",
+      "license": "MIT",
+      "source": "https://www.slf4j.org/license.html"
+    }
+  ]
+}

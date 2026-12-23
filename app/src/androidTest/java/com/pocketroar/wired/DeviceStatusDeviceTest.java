@@ -39,6 +39,11 @@ public final class DeviceStatusDeviceTest {
                 assertEquals(2, status.getMaxLines());
             });
             verifyPrivacyLinkWithoutNetwork(inst, activity);
+            inst.runOnMainSync(() -> assertTrue(activity.findViewById(R.id.open_source_notices).isEnabled()));
+            String index=LegalNotices.read(inst.getTargetContext().getAssets(),"legal/runtime/index.json");
+            assertTrue(index.contains("org.slf4j:slf4j-api:2.0.18"));
+            assertTrue(index.contains("org.bouncycastle:bcprov-jdk15to18:1.84"));
+            assertTrue(LegalNotices.read(inst.getTargetContext().getAssets(),"legal/licenses/LOCAL-SOURCE-AND-RELINK.txt").contains("b789e93cb6cbcd4a0e5528e82da58c964de567a1"));
         } finally {
             inst.runOnMainSync(activity::finish);
         }
