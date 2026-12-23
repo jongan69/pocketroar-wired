@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Run existing synthetic Android instrumentation against a private host receiver.
+
+No provider keys, camera, real microphone, Wi-Fi settings or public publish.
+Requires explicit device and preinstalled matching debug/test APKs.
+"""
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from summarize_private_bench import sender_summary
+
+TOOLS = Path(__file__).resolve().parent
+APP = "com.pocketroar.wired"
+RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
+PORT = "tcp:19355"
+PROFILES = {
+    "quick": ("prefillAndOnePressStartAfterFrame", 35, .5, .25, [], 0),
+    "fixed-moving": ("fixedConstrainedMovingScene", 120, 50, 1., [], 66),
+    "adaptive-moving": ("adaptiveConstrainedMovingScene", 120, 50, 1., [], 66),
+    "adaptive-endurance": ("adaptiveVariableLinkEndurance", 270, 190, 1.,
+        ["15:8000", "25:1300", "35:8000", "2:0", "30:1300", "20:8000", "35:1300"], 210),
+    "disconnect": ("privateIngestDisconnectStops", 80, 4, 1., [], 0),
+}
+
+
+def commands(adb, serial, profile, capture):
+    method, timeout, seconds, gap, phases, samples = PROFILES[profile]
+    base = [adb, "-s", serial]
+    receiver = ["ffmpeg", "-nostdin", "-v", "warning", "-listen", "1", "-timeout", "60",
+        "-i", "rtmp://127.0.0.1:19356/live/wired-test", "-map", "0:v:0", "-map", "0:a:0",
+        "-c", "copy", "-n", str(capture)]
+    relay = [sys.executable, str(TOOLS / "private_rtmp_shaper.py"), "--bind", "127.0.0.1",
+        "--port", "19355", "--receiver-port", "19356"]
+    if profile == "quick":
+        relay += ["--phase", "60:8000"]
+    if profile == "disconnect":
+        relay += ["--phase", "60:8000", "--disconnect-after", "12"]
+    for phase in phases:
+        relay += ["--phase", phase]
+    instrument = base + ["shell", "am", "instrument", "-w", "-r", "-e",
+        "lab_loopback_required", "true", "-e", "class",
+        APP + ".LabQuickstartDeviceTest#" + method, RUNNER]
+    qualify = [sys.executable, str(TOOLS / "qualify_receiver.py"), str(capture),
+        "--minimum-seconds", str(seconds), "--video-gap", str(gap), "--audio-gap", ".1",
+        "--av-offset", ".25", "--min-audio-pps", "45"]
+    return base, receiver, relay, instrument, qualify, timeout, samples
+
+
+def metric_lines(raw):
+    prefix = "INSTRUMENTATION_STATUS: lab_metric="
+    return "\n".join(line[len(prefix):] for line in raw.splitlines() if line.startswith(prefix))
+
+
+def instrumentation_passed(raw, returncode):
+    return returncode == 0 and "OK (1 test)" in raw and not any(
+        marker in raw for marker in ("FAILURES!!!", "INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED"))
+
+
+def sender_gate(summary, samples, profile):
+    failures = []
+    if summary["samples"] != samples:
+        failures.append("expected exact sender sample count")
+    if profile.startswith("adaptive"):
+        if summary["video_packets_dropped"] or summary["audio_packets_dropped"]:
+            failures.append("encoded sender packet drops")
+        if summary["peak_queue_bytes"] > 1_048_576 or summary["end_queue_bytes"] > 32_768:
+            failures.append("sender backlog exceeds predeclared bounds")
+        if profile == "adaptive-endurance" and summary["end_requested_fps"] != 30:
+            failures.append("raw-frame cadence did not recover to 30 fps")
+    return failures
+
+
+def adb_call(base, *args):
+    return subprocess.run(base + list(args), capture_output=True, text=True, timeout=15)
+
+
+def wait_ready(child, logfile, marker=None):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            raise RuntimeError("private receiver/relay exited before test")
+        if marker is None:
+            time.sleep(.5)
+            return
+        if marker in logfile.read_text(errors="replace"):
+            return
+        time.sleep(.05)
+    raise RuntimeError("private relay was not ready")
+
+
+def stop(child):
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(5)
+
+
+def run(adb, serial, profile, output):
+    base, receiver, relay, instrument, qualify, timeout, samples = commands(
+        adb, serial, profile, output / "capture.flv")
+    result = {"profile": profile, "kind": "synthetic private hardware encoder",
+        "limitations": "Does not exercise USB camera or microphone, cellular, physical hot swap or provider playback.",
+        "failures": [], "pass": False}
+    mapped = False
+    receiver_child = relay_child = None
+    try:
+        if adb_call(base, "get-state").stdout.strip() != "device":
+            raise RuntimeError("explicit Android device is unavailable or unauthorized")
+        # Do not interrupt a currently running app or replace another reverse mapping.
+        pid = adb_call(base, "shell", "pidof", APP)
+        if pid.returncode not in (0, 1) or pid.stdout.strip():
+            raise RuntimeError("app already running or unable to check; stop/close it normally first")
+        reverse = adb_call(base, "reverse", "--list")
+        if reverse.returncode or any(PORT in line.split() for line in reverse.stdout.splitlines()):
+            raise RuntimeError("reverse port already in use or unavailable; do not replace")
+        if adb_call(base, "reverse", "--no-rebind", PORT, PORT).returncode:
+            raise RuntimeError("unable to establish own loopback tunnel")
+        mapped = True
+        with (output / "receiver.log").open("w") as receiver_log, (output / "relay.log").open("w") as relay_log:
+            receiver_child = subprocess.Popen(receiver, stdout=receiver_log, stderr=subprocess.STDOUT)
+            wait_ready(receiver_child, output / "receiver.log")
+            relay_child = subprocess.Popen(relay, stdout=relay_log, stderr=subprocess.STDOUT)
+            wait_ready(relay_child, output / "relay.log", "relay ready")
+            with (output / "instrumentation.log").open("w") as instrument_log:
+                tested = subprocess.run(instrument, stdout=instrument_log, stderr=subprocess.STDOUT, timeout=timeout)
+            raw = (output / "instrumentation.log").read_text(errors="replace")
+            result["instrumentation_pass"] = instrumentation_passed(raw, tested.returncode)
+            if not result["instrumentation_pass"]:
+                raise RuntimeError("exact instrumentation test did not pass")
+            if samples:
+                result["sender"] = sender_summary(metric_lines(raw))
+                result["failures"].extend(sender_gate(result["sender"], samples, profile))
+            if profile == "disconnect" and "intentional_disconnect" not in (output / "relay.log").read_text(errors="replace"):
+                result["failures"].append("relay did not execute intentional disconnect")
+            try:
+                result["receiver_exit_code"] = receiver_child.wait(15)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("receiver did not finish after app stopped")
+        evidence = subprocess.run(qualify, capture_output=True, text=True, timeout=120)
+        result["receiver"] = json.loads(evidence.stdout)
+        if evidence.returncode or not result["receiver"].get("pass"):
+            result["failures"].append("receiver qualification failed")
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        result["failures"].append(str(exc))
+    finally:
+        stop(relay_child)
+        stop(receiver_child)
+        if mapped:
+            try:
+                removed = adb_call(base, "reverse", "--remove", PORT)
+                if removed.returncode:
+                    result["failures"].append("own ADB tunnel removal failed")
+            except (OSError, subprocess.TimeoutExpired):
+                result["failures"].append("own ADB tunnel removal failed")
+        result["pass"] = not result["failures"] and result.get("receiver", {}).get("pass", False)
+        (output / "report.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--plan", action="store_true", help="Print exact commands; no device or file actions")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    if args.plan:
+        print(json.dumps(commands(args.adb, args.serial, args.profile, output / "capture.flv"), indent=2))
+        return 0
+    output.mkdir(mode=0o700, parents=False, exist_ok=False)
+    result = run(args.adb, args.serial, args.profile, output)
+    print(json.dumps(result, indent=2))
+    return int(not result["pass"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
