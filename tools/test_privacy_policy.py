@@ -42,3 +42,17 @@ class PrivacyPolicyTest(unittest.TestCase):
         activity = (ROOT / "app/src/main/java/com/pocketroar/wired/MainActivity.java").read_text()
         self.assertIn("Uri.parse(getString(R.string.privacy_policy_url))", activity)
         self.assertIn("R.id.privacy_policy", activity)
+
+    def test_actual_overlay_and_stream_consent_copy_matches_policy(self):
+        resources = ElementTree.parse(ROOT / "app/src/main/res/values/privacy_strings.xml")
+        activity = (ROOT / "app/src/main/java/com/pocketroar/wired/MainActivity.java").read_text()
+        graphic = resources.find("./string[@name='graphic_ready_disclosure']").text
+        start = resources.find("./string[@name='broadcast_privacy_confirmation']").text
+        self.assertNotIn("stays on this phone",activity)
+        self.assertIn("getString(R.string.graphic_ready_disclosure)",activity)
+        self.assertIn("getString(R.string.broadcast_privacy_confirmation)",activity)
+        self.assertIn("outgoing video",graphic)
+        for term in ("live video","microphone audio","selected graphic","stream key","chosen destination","public","retain"):
+            self.assertIn(term,start)
+        self.assertIn('.setPositiveButton("Start broadcast"',activity)
+        self.assertIn('.setNegativeButton("Cancel"',activity)

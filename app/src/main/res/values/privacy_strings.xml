@@ -2,4 +2,6 @@
     <string name="privacy_policy_action">Privacy policy</string>
     <string name="privacy_policy_url" translatable="false">https://pages.jongan.com/pocketroar-wired/</string>
     <string name="privacy_policy_open_failed">Open the PocketRoar Wired privacy policy in your browser.</string>
+    <string name="graphic_ready_disclosure">Corner graphic ready. It will appear in your outgoing video if you start broadcasting.</string>
+    <string name="broadcast_privacy_confirmation">This sends live video, microphone audio and any selected graphic to your chosen destination. Your stream key authenticates the connection. The destination may make the stream public immediately or retain it.</string>
 </resources>

@@ -430,7 +430,7 @@ public final class MainActivity extends Activity {
             try (InputStream in = getContentResolver().openInputStream(uri)) { chosenImage = BitmapFactory.decodeStream(in,null,decode); }
             if (chosenImage == null) throw new IllegalArgumentException();
             overlay.setSelection(2);
-            put("Corner graphic ready. It stays on this phone.");
+            put(getString(R.string.graphic_ready_disclosure));
         } catch (Exception ignored) { put("Could not open that graphic. Choose an image up to 8192 pixels per side."); }
     }
 
@@ -609,7 +609,7 @@ public final class MainActivity extends Activity {
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
