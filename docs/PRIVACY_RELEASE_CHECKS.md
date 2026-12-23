@@ -13,7 +13,7 @@ idle.
 
 ## Evidence: source audit, not a Data safety certification
 
-Baseline 99189a3 plus the policy link; recheck every release candidate.
+Source baseline c1e35c5 plus the policy link and release-qualified log redaction; recheck every release candidate. See [Play review/Data Safety worksheet](PLAY_REVIEW_WORKSHEET.md).
 
 - Android manifest requests Internet, camera, mic, network state; broad
   storage permissions from the UVC AAR are removed. The dependency manifest
@@ -34,14 +34,16 @@ Baseline 99189a3 plus the policy link; recheck every release candidate.
   RTMP connect uses user-selected host, port, app, stream name, tcUrl and
   authentication; payload metadata includes encoder string, video size/fps,
   codec, audio sample rate/bits/stereo. The app ignores detailed callback
-  errors and enables TLS hostname verification. **Upstream setLogs(false)
-  is not an absolute no-logging guarantee:** this method forwards to
-  sender logs, while RtmpClient also has exception, parser-failure and
-  server-supplied error-description Log.e calls outside that sender control.
-  A malicious/rejecting endpoint might echo sensitive information. Do not
-  promise credential-free raw logcat or submit it. Verify and, if necessary,
-  sanitize/fix upstream through a compatible, qualified dependency before
-  considering the failure-path security gate closed.
+  errors and enables TLS hostname verification. The original upstream
+  setLogs(false) was insufficient; the exact [shipping pinned patch](../third_party/rootencoder/PROVENANCE.json)
+  removes credential-bearing log paths. PRs #49–52 establish disposable
+  sentinel proof, source-pinned reproducible AARs and both Android API34/36
+  successful private RTMPS media, wrong-host/untrusted TLS rejection and
+  zero synthetic key/auth/metadata log sentinels. PR #58 repeated actual
+  private media and TLS/no-leak checks with the upgraded BC graph
+  (one initial API36 receiver packet-gap failure, exact rerun passed).
+  This is tested scoped evidence, not a promise of credential-free raw
+  logcat in all devices or unexpected failure modes. Never submit raw logs.
 - Shipped UVC AAR SHA-256
   `4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9`.
   Inspected its manifest and source-mapping evidence in

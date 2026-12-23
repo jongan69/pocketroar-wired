@@ -39,6 +39,12 @@ public final class DeviceStatusDeviceTest {
                 assertEquals(2, status.getMaxLines());
             });
             verifyPrivacyLinkWithoutNetwork(inst, activity);
+            String graphic=activity.getString(R.string.graphic_ready_disclosure);
+            String consent=activity.getString(R.string.broadcast_privacy_confirmation);
+            assertTrue(graphic.contains("outgoing video"));
+            for (String term : new String[]{"live video","microphone audio","selected graphic","stream key","chosen destination","public","retain"}) {
+                assertTrue(consent.contains(term));
+            }
             inst.runOnMainSync(() -> assertTrue(activity.findViewById(R.id.open_source_notices).isEnabled()));
             String index=LegalNotices.read(inst.getTargetContext().getAssets(),"legal/runtime/index.json");
             assertTrue(index.contains("org.slf4j:slf4j-api:2.0.18"));
