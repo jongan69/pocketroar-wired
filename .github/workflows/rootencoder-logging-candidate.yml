@@ -6,6 +6,8 @@ on:
       - 'docs/patches/rootencoder-2.8.2-redact-rtmp-logs.*'
       - 'tools/check_rootencoder_logging_candidate.py'
       - 'tools/stage_rootencoder_logging_candidate.py'
+      - 'tools/qualify_candidate_rtmps.py'
+      - 'app/src/androidTest/java/com/pocketroar/wired/RootEncoderPrivateRtmpsDeviceTest.java'
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,6 +46,8 @@ jobs:
           sha256sum common/build/outputs/aar/common-release.aar rtmp/build/outputs/aar/rtmp-release.aar | tee "$RUNNER_TEMP/rootencoder-first-sha256.txt"
           ./gradlew --no-daemon :common:clean :rtmp:clean :common:assembleRelease :rtmp:assembleRelease
           sha256sum -c "$RUNNER_TEMP/rootencoder-first-sha256.txt"
+          echo '14670710fa8f402adf584973037633458321286dfc48c64e5eb1ad4817b96b65  common/build/outputs/aar/common-release.aar' | sha256sum -c -
+          echo '9a91f1bccab08fd0cde1dc9435eabbc6f7c543300e28f42737d8b51827c3ee38  rtmp/build/outputs/aar/rtmp-release.aar' | sha256sum -c -
       - name: Stage only candidate common and RTMP in a temporary app copy
         run: |
           set -euo pipefail
@@ -67,11 +71,7 @@ jobs:
           set -euo pipefail
           ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:assembleDebugAndroidTest
           for device in wiredApi34 wiredApi36; do
-            ./gradlew --no-daemon ":app:${device}DebugAndroidTest" \
-              -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
-              -Pandroid.testInstrumentationRunnerArguments.annotation=com.pocketroar.wired.PortableMediaLab \
-              -PwiredDebugMode=true -PwiredLabServer=rtmp://127.0.0.1:19355/live -PwiredLabKey=wired-test
-            python3 tools/verify_portable_test_reports.py "app/build/outputs/androidTest-results/managedDevice/debug/$device"
+            python3 "$GITHUB_WORKSPACE/tools/qualify_candidate_rtmps.py" --app "$PWD" --device "$device"
           done
       - name: Confirm tracked app remains unchanged; no binary distribution
         if: always()
