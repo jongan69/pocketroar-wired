@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "ready": false,
+  "versionCode": 1,
+  "versionName": "0.1.0-lab",
+  "priceUsdCents": 999,
+  "ownerApprovalReference": "",
+  "evidence": {
+    "physical_camera_streaming": {
+      "passed": false,
+      "reference": ""
+    },
+    "camera_swap_audio_thermal": {
+      "passed": false,
+      "reference": ""
+    },
+    "official_platform_scope": {
+      "passed": false,
+      "reference": ""
+    },
+    "native_license_and_relink": {
+      "passed": false,
+      "reference": ""
+    },
+    "runtime_privacy_and_data_safety": {
+      "passed": false,
+      "reference": ""
+    },
+    "play_console_test_eligibility": {
+      "passed": false,
+      "reference": ""
+    },
+    "paid_listing_owner_approval": {
+      "passed": false,
+      "reference": ""
+    },
+    "exact_release_review": {
+      "passed": false,
+      "reference": ""
+    }
+  }
+}

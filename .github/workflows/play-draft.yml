@@ -1,0 +1,114 @@
+name: Prepare Google Play internal draft (owner review required)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main commit SHA
+        required: true
+        type: string
+      version_code:
+        description: Exact approved release version code
+        required: true
+        type: string
+      confirmation:
+        description: Type PREPARE_INTERNAL_DRAFT_ONLY
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pocketroar-play-internal-draft
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jongan69/pocketroar-wired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+      PLAY_VERSION_CODE: ${{ inputs.version_code }}
+      PLAY_CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reject lab/unapproved source before environment or credentials
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$PLAY_CONFIRMATION" == PREPARE_INTERNAL_DRAFT_ONLY && "$PLAY_VERSION_CODE" =~ ^[0-9]+$ ]]
+          PYTHONPATH=tools python3 - <<'PY'
+          import os,json,re,pathlib,xml.etree.ElementTree as ET
+          from verify_play_package import gate_approved,ANDROID
+          root=pathlib.Path('.')
+          gradle=(root/'app/build.gradle').read_text()
+          code=int(re.search(r'\bversionCode\s+(\d+)',gradle)[1])
+          name=re.search(r"\bversionName\s+['\"]([^'\"]+)['\"]",gradle)[1]
+          label=ET.parse(root/'app/src/main/AndroidManifest.xml').getroot().find('application').get(ANDROID+'label')
+          gate_approved(json.loads((root/'docs/play-release-gate.json').read_text()),{'versionCode':code,'versionName':name,'label':label},int(os.environ['PLAY_VERSION_CODE']))
+          PY
+  prepare-draft:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: google-play-draft
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_DRAFT_UPLOAD_ENABLED: ${{ vars.PLAY_DRAFT_UPLOAD_ENABLED }}
+      PLAY_VERSION_CODE: ${{ inputs.version_code }}
+      EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+      PLAY_CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fail closed unless exact protected owner environment is enabled
+        run: |
+          set -euo pipefail
+          [[ "$PLAY_DRAFT_UPLOAD_ENABLED" == true && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$EXPECTED_COMMIT" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$PLAY_CONFIRMATION" == PREPARE_INTERNAL_DRAFT_ONLY ]]
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Build and verify exact unsigned release without signing secrets
+        run: |
+          python3 -m unittest discover -s tools -v
+          bash tools/build_play_package.sh --require-store-ready
+      - name: Sign exact qualified AAB using owner upload key
+        env:
+          PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ vars.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+        run: bash tools/sign_play_bundle.sh
+      # Google-owned short-lived OIDC federation: no static service account JSON.
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Prepare only an internal draft; do not send for review
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          python3 tools/play_draft.py --bundle "$RUNNER_TEMP/pocketroar-signed-release.aab" \
+            --gate docs/play-release-gate.json --manifest-xml "$RUNNER_TEMP/pocketroar-signed-manifest.xml" \
+            --version-code "$PLAY_VERSION_CODE" --expected-sha256 "$(cat "$RUNNER_TEMP/pocketroar-signed-aab.sha256")" \
+            --confirmation "$PLAY_CONFIRMATION"
+      - name: Remove ephemeral signed bundle
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/pocketroar-signed-release.aab" "$RUNNER_TEMP/pocketroar-signed-manifest.xml" "$RUNNER_TEMP/pocketroar-signed-aab.sha256"
