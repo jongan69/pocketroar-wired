@@ -26,6 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         with:
           cache-read-only: true
+      - name: Install receiver tools on disposable runner
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Verify exact upstream source and apply log-only candidate
         run: |
           set -euo pipefail
