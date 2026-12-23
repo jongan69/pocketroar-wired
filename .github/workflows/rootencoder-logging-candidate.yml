@@ -78,3 +78,28 @@ jobs:
       - name: Confirm tracked app remains unchanged; no binary distribution
         if: always()
         run: git diff --exit-code
+      - name: Stage only qualified open-source dependency AARs
+        if: success() && contains(github.event.pull_request.labels.*.name, 'retrieve-qualified-rootencoder-components')
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/qualified-rootencoder-components"
+          mkdir "$target"
+          cp "$RUNNER_TEMP/rootencoder-src/common/build/outputs/aar/common-release.aar" "$target/common-2.8.2.aar"
+          cp "$RUNNER_TEMP/rootencoder-src/rtmp/build/outputs/aar/rtmp-release.aar" "$target/rtmp-2.8.2.aar"
+          cp "$GITHUB_WORKSPACE/docs/patches/rootencoder-2.8.2-redact-rtmp-logs.patch" "$target/source.patch"
+          cp "$GITHUB_WORKSPACE/docs/patches/rootencoder-2.8.2-redact-rtmp-logs.json" "$target/source.json"
+          cp "$GITHUB_WORKSPACE/licenses/RootEncoder-Apache-2.0.txt" "$target/LICENSE.txt"
+          cd "$target"
+          printf '%s\n' \
+            '14670710fa8f402adf584973037633458321286dfc48c64e5eb1ad4817b96b65  common-2.8.2.aar' \
+            '9a91f1bccab08fd0cde1dc9435eabbc6f7c543300e28f42737d8b51827c3ee38  rtmp-2.8.2.aar' > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf 'source_checkout=%s\nqualified_run=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > PROVENANCE.txt
+      - name: Short-lived dependency-only retrieval (explicit label and all gates passed)
+        if: success() && contains(github.event.pull_request.labels.*.name, 'retrieve-qualified-rootencoder-components')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualified-rootencoder-components
+          path: ${{ runner.temp }}/qualified-rootencoder-components/
+          retention-days: 1
+          if-no-files-found: error
