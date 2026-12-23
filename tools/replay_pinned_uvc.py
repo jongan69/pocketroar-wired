@@ -59,6 +59,7 @@ def main():
             print(run.stderr, end="")
         expected = re.findall(r"^KNOWN-GAP (.*)$",run.stdout,re.M)
         known = [
+            "second standard UVC payload header contaminates JPEG bytes",
             "frame cap publishes truncated MJPEG without EOI",
             "SOI split over transfers loses frame",
             "failed SET_CUR and GET_CUR incorrectly succeed on unchanged struct",

@@ -33,11 +33,15 @@ jobs:
           repository: jongan69/expo-sony-camera
           ref: b789e93cb6cbcd4a0e5528e82da58c964de567a1
           path: sdk-source
-          sparse-checkout: third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+          sparse-checkout: |
+            third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+            third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc.h
+            third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc_internal.h
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python3 tools/replay_pinned_uvc.py --sdk-checkout sdk-source --characterize-pinned-baseline
+      - run: python3 tools/replay_uvc_control_wire.py --sdk-checkout sdk-source
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
