@@ -41,6 +41,11 @@ def dimensions(name,data):
     if name.endswith(".png"):
         if data[:8]!=b"\x89PNG\r\n\x1a\n" or data[12:16]!=b"IHDR" or data[-8:-4]!=b"IEND":
             raise ValueError("Invalid PNG")
+        # Google Play screenshots are 24-bit RGB (no alpha); the square
+        # launcher icon is intentionally allowed its 32-bit RGBA channel.
+        expected_mode=6 if name=="wired-app-icon.png" else 2
+        if data[24]!=8 or data[25]!=expected_mode:
+            raise ValueError(f"Wrong Play PNG pixel format: {name}")
         return struct.unpack(">II",data[16:24])
     if data[:2]!=b"\xff\xd8" or data[-2:]!=b"\xff\xd9":raise ValueError("Invalid JPEG")
     p=2

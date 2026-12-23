@@ -88,6 +88,16 @@ public final class ReleaseListingImagesDeviceTest {
             // Render the application's own actual laid-out view hierarchy. This
             // does not capture the system or other apps or clear FLAG_SECURE.
             decor.draw(new Canvas(bitmap));
+            // SurfaceView clears its own blank preview rectangle to transparent
+            // black in an app-view render. Only that visually black background
+            // may lose alpha for Play's 24-bit screenshot format; never erase
+            // translucent colored keys, overlays, or other visible pixels.
+            int[] row=new int[width];
+            for (int y=0;y<height;y++) {
+                bitmap.getPixels(row,0,width,0,y,width,1);
+                for (int argb:row) assertTrue("Only opaque pixels or blank transparent black", (argb>>>24)==255 || argb==0);
+            }
+            bitmap.setHasAlpha(false);
             result[0]=bitmap;
         });
         assertNotNull(result[0]);
