@@ -1,0 +1,62 @@
+name: Publish privacy policy
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/privacy/**'
+      - '.github/workflows/privacy-pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: privacy-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      policy_sha256: ${{ steps.policy.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools -p 'test_privacy_policy.py' -v
+      - name: Record exact policy content hash
+        id: policy
+        run: echo "sha256=$(sha256sum site/privacy/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          path: site/privacy
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy only the privacy page
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+      - name: Verify anonymous HTTPS delivery of exact policy
+        env:
+          POLICY_SHA256: ${{ needs.build.outputs.policy_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$POLICY_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          for attempt in {1..12}; do
+            if curl --proto '=https' --proto-redir '=https' -fsS --max-time 20 \
+              https://pages.jongan.com/pocketroar-wired/ -o "$RUNNER_TEMP/privacy-policy.html" && \
+              echo "$POLICY_SHA256  $RUNNER_TEMP/privacy-policy.html" | sha256sum -c -; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The expected policy is not publicly accessible yet." >&2
+          exit 1

@@ -2,6 +2,10 @@ package com.pocketroar.wired;
 
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.app.Activity;
+import android.os.PatternMatcher;
+import android.widget.Button;
 import android.graphics.SurfaceTexture;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
@@ -34,10 +38,34 @@ public final class DeviceStatusDeviceTest {
                 assertEquals(2, status.getMinLines());
                 assertEquals(2, status.getMaxLines());
             });
+            verifyPrivacyLinkWithoutNetwork(inst, activity);
         } finally {
             inst.runOnMainSync(activity::finish);
         }
         verifyStoppedUsbScansCannotRevive(inst);
+    }
+
+    // Intercept the actual app's external intent before any browser or network
+    // action. The portable qualification must stay fully local.
+    private static void verifyPrivacyLinkWithoutNetwork(Instrumentation inst, MainActivity activity) {
+        IntentFilter filter = new IntentFilter(Intent.ACTION_VIEW);
+        filter.addDataScheme("https");
+        filter.addDataAuthority("pages.jongan.com", null);
+        filter.addDataPath("/pocketroar-wired/", PatternMatcher.PATTERN_LITERAL);
+        Instrumentation.ActivityMonitor monitor = inst.addMonitor(filter,
+            new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+        try {
+            inst.runOnMainSync(() -> {
+                Button privacyPolicy = activity.findViewById(R.id.privacy_policy);
+                assertTrue(privacyPolicy.isEnabled());
+                assertEquals("Privacy policy", privacyPolicy.getText().toString());
+                assertTrue(privacyPolicy.performClick());
+            });
+            inst.waitForIdleSync();
+            assertEquals(1, monitor.getHits());
+        } finally {
+            inst.removeMonitor(monitor);
+        }
     }
 
     // Actual production UsbCameraSource start/stop, not a mocked helper. This portable
