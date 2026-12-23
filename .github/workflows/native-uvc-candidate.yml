@@ -25,7 +25,15 @@ jobs:
       - run: python3 scripts/test-uvc-native-replay.py
       - run: python3 scripts/test-uvc-native-replay.py --fixture-size 1920x1080
       # Install only existing Android runner license-covered SDK components.
-      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+      - name: Locate existing SDK manager
+        run: |
+          if command -v sdkmanager >/dev/null; then
+            sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          elif [ -x /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager ]; then
+            /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+          else
+            echo "SDK manager not exposed; Gradle may provision the existing licensed runner SDK. Native build still required."
+          fi
       - name: Compile candidate UVC source without replacing any shipped AAR
         run: bash ./gradlew --no-daemon :libuvccamera:assembleRelease
         working-directory: third_party/UVCAndroid
