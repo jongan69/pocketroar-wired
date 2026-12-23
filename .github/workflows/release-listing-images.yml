@@ -1,0 +1,60 @@
+name: Genuine release listing images
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-listing-images.yml'
+      - 'app/src/androidTest/java/com/pocketroar/wired/ReleaseListingImagesDeviceTest.java'
+      - 'tools/collect_release_listing_images.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Verify local KVM
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Test actual release UI in disposable copy with ephemeral test signing only
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/listing-app-copy"
+          git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/listing-app-copy"
+          cd "$RUNNER_TEMP/listing-app-copy"
+          # This signing change is only in an ephemeral copy to let the nondebuggable
+          # release APK and matching instrumentation APK install on the emulator.
+          # It is NOT the owner's Play signing identity; nothing is distributed.
+          cat >> app/build.gradle <<'EOF'
+          android {
+            testBuildType "release"
+            buildTypes {
+              release { signingConfig signingConfigs.debug }
+            }
+          }
+          EOF
+          python3 "$GITHUB_WORKSPACE/tools/collect_release_listing_images.py" \
+            --app "$PWD" --out "$RUNNER_TEMP/wired-release-listing-images"
+      - name: Upload only genuine release views and distinct branding assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wired-release-listing-assets
+          path: ${{ runner.temp }}/wired-release-listing-images/
+          if-no-files-found: error
+          retention-days: 7
+      - name: No tracked app changes or package distribution
+        if: always()
+        run: git diff --exit-code
