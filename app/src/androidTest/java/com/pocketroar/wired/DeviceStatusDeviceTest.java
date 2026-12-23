@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /** Entry-point smoke: no camera, credentials, network requests or publish actions. */
+@PortableMediaLab
 public final class DeviceStatusDeviceTest {
     @Test public void launchDisplaysAccessibleDeviceStatusBeforeConnecting() {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
