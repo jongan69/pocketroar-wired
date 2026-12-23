@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "sourceEvidence": "GitHub Actions run 51313064792 releaseRuntimeClasspath",
+  "sourceEvidence": "GitHub Actions run 51313064792 releaseRuntimeClasspath; reviewed matched Bouncy Castle four-module version upgrade 1.84 to 1.87 with official Maven POM/SHA256 sidecars",
   "components": [
     {
       "coordinate": "androidx.activity:activity:1.6.0",
@@ -472,36 +472,36 @@
       "licenseTextSha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
     },
     {
-      "coordinate": "org.bouncycastle:bcpkix-jdk15to18:1.84",
-      "license": "Bouncy Castle License",
+      "coordinate": "org.bouncycastle:bcpkix-jdk15to18:1.87",
+      "license": "MIT (Bouncy Castle)",
       "source": "https://www.bouncycastle.org/about/license/",
-      "licenseText": "licenses/BouncyCastle-1.84-LICENSE.md",
-      "licenseTextSha256": "7c20547eca5a50aca23852d5b0eb30de23ded9a04110b2ec355a9543d88aacc8",
-      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md"
+      "licenseText": "licenses/BouncyCastle-1.87-LICENSE.md",
+      "licenseTextSha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd",
+      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv87/LICENSE.md"
     },
     {
-      "coordinate": "org.bouncycastle:bcprov-jdk15to18:1.84",
-      "license": "Bouncy Castle License",
+      "coordinate": "org.bouncycastle:bcprov-jdk15to18:1.87",
+      "license": "MIT (Bouncy Castle)",
       "source": "https://www.bouncycastle.org/about/license/",
-      "licenseText": "licenses/BouncyCastle-1.84-LICENSE.md",
-      "licenseTextSha256": "7c20547eca5a50aca23852d5b0eb30de23ded9a04110b2ec355a9543d88aacc8",
-      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md"
+      "licenseText": "licenses/BouncyCastle-1.87-LICENSE.md",
+      "licenseTextSha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd",
+      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv87/LICENSE.md"
     },
     {
-      "coordinate": "org.bouncycastle:bctls-jdk15to18:1.84",
-      "license": "Bouncy Castle License",
+      "coordinate": "org.bouncycastle:bctls-jdk15to18:1.87",
+      "license": "MIT (Bouncy Castle)",
       "source": "https://www.bouncycastle.org/about/license/",
-      "licenseText": "licenses/BouncyCastle-1.84-LICENSE.md",
-      "licenseTextSha256": "7c20547eca5a50aca23852d5b0eb30de23ded9a04110b2ec355a9543d88aacc8",
-      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md"
+      "licenseText": "licenses/BouncyCastle-1.87-LICENSE.md",
+      "licenseTextSha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd",
+      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv87/LICENSE.md"
     },
     {
-      "coordinate": "org.bouncycastle:bcutil-jdk15to18:1.84",
-      "license": "Bouncy Castle License",
+      "coordinate": "org.bouncycastle:bcutil-jdk15to18:1.87",
+      "license": "MIT (Bouncy Castle)",
       "source": "https://www.bouncycastle.org/about/license/",
-      "licenseText": "licenses/BouncyCastle-1.84-LICENSE.md",
-      "licenseTextSha256": "7c20547eca5a50aca23852d5b0eb30de23ded9a04110b2ec355a9543d88aacc8",
-      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md"
+      "licenseText": "licenses/BouncyCastle-1.87-LICENSE.md",
+      "licenseTextSha256": "0e01f1549c9022f406392ac2947d32223b7c2e977d21ea2f8c182fdeb4dae5fd",
+      "licenseSource": "https://github.com/bcgit/bc-java/blob/r1rv87/LICENSE.md"
     },
     {
       "coordinate": "org.jetbrains.kotlin:kotlin-stdlib:2.3.21",

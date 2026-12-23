@@ -36,8 +36,8 @@ are explicit runtime dependencies, not assumed covered by the RootEncoder
 notice. The exact original upstream release license is bundled for SLF4J and Bouncy
 Castle even when their runtime JAR omits it; the Apache and Mulan license
 texts are bundled alongside all original artifact notices discovered.
-Exact upstream license provenance: [Bouncy Castle 1.84](https://github.com/bcgit/bc-java/blob/r1rv84/LICENSE.md)
-Git blob 277dcd1ebbb8a5b9a6087ce66338eb61351161ff and [SLF4J 2.0.18](https://github.com/qos-ch/slf4j/blob/v_2.0.18/LICENSE.txt)
+Exact upstream license provenance: [Bouncy Castle 1.87](https://github.com/bcgit/bc-java/blob/r1rv87/LICENSE.md)
+Git blob 1f0172c5b42e09e809d0c43f4c8393fdd1ade4f5 and [SLF4J 2.0.18](https://github.com/qos-ch/slf4j/blob/v_2.0.18/LICENSE.txt)
 Git blob 1a3d053237bec66cfaee6cd674f0678a7f7d5aa2; actual file SHA-256 bound to every mapped component. Native UVC is separately pinned with [corresponding
 source and recipient rebuild](docs/RECIPIENT_NATIVE_REBUILD.md).
 This technical inventory and packaging proof is not legal certification;
