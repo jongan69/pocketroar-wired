@@ -28,6 +28,7 @@ ARGS = types.SimpleNamespace(expected_commit=COMMIT, version_code=3, version_nam
 ENV = {"GITHUB_REPOSITORY": "jongan69/pocketroar-wired", "GITHUB_REF": "refs/heads/main",
        "GITHUB_WORKFLOW_REF": WORKFLOW, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": COMMIT,
        "PLAY_BETA_CONSOLE_EXCLUSIVE": "true", "PLAY_INTERNAL_BETA_DRAFT_ENABLED": "true",
+       "PLAY_INTERNAL_BETA_OBSERVE_ENABLED": "true",
        "PLAY_UPLOAD_CERT_SHA256": REAL_CONFIG["bootstrap"]["uploadCertificateSha256"]}
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pocketroar.wired" android:versionCode="3" android:versionName="0.1.1-internal">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
@@ -38,7 +39,7 @@ MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 
 
 def approved_config():
-    return {**REAL_CONFIG, "enabled": True, "bootstrap": {**REAL_CONFIG["bootstrap"],
+    return {**REAL_CONFIG, "enabled": True, "observationEnabled": True, "bootstrap": {**REAL_CONFIG["bootstrap"],
         "testingAccessConfigured": True, "testingAccessReference": "synthetic-only"}}
 
 
@@ -115,8 +116,18 @@ class InternalBetaDraftTests(unittest.TestCase):
             (root / "docs/play-release-gate.json").write_text('{"ready": false}')
             (root / "app/build.gradle").write_text('versionCode 3\nversionName "0.1.1-internal"\n')
             self.assertEqual(preflight(root, ARGS, ENV, protected=True)["versionCode"], 3)
-            self.assertEqual(preflight(root, types.SimpleNamespace(expected_commit=COMMIT,
-                confirmation=OBSERVE_CONFIRMATION), ENV, protected=True, observe=True)["track"], "internal")
+            observer = types.SimpleNamespace(expected_commit=COMMIT, confirmation=OBSERVE_CONFIRMATION)
+            self.assertEqual(preflight(root, observer, ENV, protected=True, observe=True)["track"], "internal")
+            # Observation may be allowed while the entire draft lane remains disabled.
+            (root / "docs/play-internal-beta-automation.json").write_text(json.dumps({**approved_config(), "enabled": False}))
+            self.assertEqual(preflight(root, observer, {**ENV, "PLAY_INTERNAL_BETA_DRAFT_ENABLED":"false"},
+                                       protected=True, observe=True)["track"], "internal")
+            with self.assertRaisesRegex(ValueError, "disabled"):
+                preflight(root, ARGS, ENV, protected=True)
+            with self.assertRaisesRegex(ValueError, "disabled"):
+                preflight(root, observer, {**ENV, "PLAY_INTERNAL_BETA_OBSERVE_ENABLED":"false"},
+                          protected=True, observe=True)
+            (root / "docs/play-internal-beta-automation.json").write_text(json.dumps(approved_config()))
             for updates in ({"version_code": 2}, {"previous_version": 3}, {"previous_bundle_sha256": "0"*64},
                             {"version_name": "1.0.0"}, {"unsigned_sha256": "missing"}, {"confirmation": "activate"}):
                 with self.assertRaises(ValueError):

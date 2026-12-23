@@ -3,8 +3,9 @@
 The first owner-only internal release (v2, `0.1.0-internal`) is already
 active; it was uploaded manually in Play Console on 2026-12-23.
 Nothing here activates another release. The separate
-`play-internal-beta-automation.json` and protected GitHub flag are both
-**off by default**. Existing stable-tag and production gates are unchanged.
+`play-internal-beta-automation.json` and protected GitHub flags are
+**off by default**. Observation has its own source policy and protected
+flag independent of the disabled draft lane. Existing stable-tag and production gates are unchanged.
 
 ## One-time owner setup (not performed by this code)
 
@@ -40,10 +41,10 @@ After separate owner authorization:
    `PLAY_UPLOAD_CERT_SHA256`, and `PLAY_WORKLOAD_IDENTITY_PROVIDER`,
    `PLAY_SERVICE_ACCOUNT`. The public cert is separately pinned in source.
    No credentials should appear in source, artifact or log.
-4. Review actual scope evidence and enable only the separate beta
-   source config and protected `PLAY_INTERNAL_BETA_DRAFT_ENABLED` flag.
-   This is an owner decision and must not mark production ready.
-   The new config remains disabled and access evidence false in this PR.
+4. Review actual scope evidence. For readback, enable only
+   `observationEnabled` and protected `PLAY_INTERNAL_BETA_OBSERVE_ENABLED`.
+   Keep draft `enabled` and `PLAY_INTERNAL_BETA_DRAFT_ENABLED` false until
+   a separately reviewed next beta is ready. Neither mark production ready.
 
 ## Exact candidate cycle
 
