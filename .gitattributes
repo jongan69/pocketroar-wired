@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 gradlew text eol=lf
 *.jar binary
+
+# Preserve exact upstream SLF4J license bytes (including final blank line).
+licenses/SLF4J-2.0.18-LICENSE.txt whitespace=-blank-at-eof

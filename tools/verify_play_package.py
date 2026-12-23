@@ -130,6 +130,7 @@ def verify_runtime_legal(root, runtime_dir):
     expected=json.loads(expected_file.read_text())
     index=json.loads((runtime_dir/"index.json").read_text())
     require(expected.get("schemaVersion")==index.get("schemaVersion")==1,"Runtime inventory schema mismatch")
+    declared_items={item["coordinate"]:item for item in expected["components"]}
     declared={item["coordinate"]:(item["license"],item["source"]) for item in expected["components"]}
     components=index["components"]
     actual={item["coordinate"]:(item["license"],item["source"]) for item in components}
@@ -147,12 +148,16 @@ def verify_runtime_legal(root, runtime_dir):
         coordinate=component["coordinate"]
         artifacts=component["artifacts"]
         require(component["metadataOnly"]==(not artifacts),"Wrong metadata-only runtime record")
-        if not component["metadataOnly"]:
-            if component["license"] in ("Apache-2.0","MulanPSL-2.0"):
-                require(component.get("licenseText") in ("licenses/RootEncoder-Apache-2.0.txt","licenses/Hutool-Mulan-PSL-2.0.txt") and
-                    (root/component["licenseText"]).is_file(),"Missing license family text")
-            else:
-                require(any("license" in n["entry"].lower() for a in artifacts for n in a["notices"]),"Missing original runtime license text")
+        declaration=declared_items[coordinate]
+        if declaration.get("licenseText"):
+            text_path=declaration["licenseText"]
+            require(text_path.startswith("licenses/") and ".." not in pathlib.PurePosixPath(text_path).parts and
+                component.get("licenseText")==text_path and component.get("licenseTextSha256")==declaration["licenseTextSha256"] and
+                component.get("licenseSource")==declaration.get("licenseSource") and
+                sha256((root/text_path).read_bytes())==declaration["licenseTextSha256"],
+                "Missing or altered authoritative license text: "+coordinate)
+        elif not component["metadataOnly"]:
+            require(any("license" in n["entry"].lower() for a in artifacts for n in a["notices"]),"Missing original runtime license text")
         for a in artifacts:
             require(a["sha256"] in pins.get((coordinate,a["file"]),set()),"Unpinned resolved runtime artifact digest: "+coordinate)
             for item in a["notices"]:

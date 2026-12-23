@@ -20,12 +20,14 @@ def legalEntry = { String name ->
 }
 def task = tasks.register("prepareRuntimeNotices") {
     inputs.file reviewed
+    inputs.dir rootProject.file("licenses")
     inputs.files releaseRuntime
     outputs.dir outDir
     doLast {
         def declared = new JsonSlurper().parse(reviewed)
         def expected = declared.components.collectEntries { [(it.coordinate): it.license] }
         def sources = declared.components.collectEntries { [(it.coordinate): it.source] }
+        def declaredById=declared.components.collectEntries { [(it.coordinate): it] }
         if (declared.schemaVersion != 1 || expected.size() != declared.components.size())
             throw new GradleException("Malformed reviewed runtime license inventory")
         def config = releaseRuntime.get()
@@ -82,18 +84,17 @@ def task = tasks.register("prepareRuntimeNotices") {
                 }
             }
             def original=found.sort { it.entry }
-            if (expected[id] in ["MIT","Bouncy Castle License"] && !original.any { it.entry ==~ /(?i).*license.*/ })
-                throw new GradleException("Exact upstream license text missing for "+id+"; review before distribution")
             records[id].artifacts.add([file:file.name,sha256:digest(file.bytes),notices:original])
         }
-        def common = [ "Apache-2.0":"licenses/RootEncoder-Apache-2.0.txt",
-                       "MulanPSL-2.0":"licenses/Hutool-Mulan-PSL-2.0.txt" ]
         records.values().each { entry ->
             entry.metadataOnly=entry.artifacts.isEmpty()
-            if (common.containsKey(entry.license)) entry.licenseText=common[entry.license]
-            if (!entry.metadataOnly && !common.containsKey(entry.license) &&
-                !entry.artifacts.any { a -> a.notices.any { n -> n.entry ==~ /(?i).*license.*/ } })
-                throw new GradleException("Missing actual original license for "+entry.coordinate)
+            def declaration=declaredById[entry.coordinate]
+            def textFile=rootProject.file(declaration.licenseText)
+            if (!textFile.isFile() || digest(textFile.bytes)!=declaration.licenseTextSha256)
+                throw new GradleException("Exact reviewed license text missing or changed: "+entry.coordinate)
+            entry.licenseText=declaration.licenseText
+            entry.licenseTextSha256=declaration.licenseTextSha256
+            if (declaration.licenseSource!=null) entry.licenseSource=declaration.licenseSource
         }
         def index=[schemaVersion:1,components:records.values().toList(),textSha256:used.keySet().toList().sort(),
                    scope:"Exact resolved release runtime; local UVC source and notices separately bundled."]

@@ -33,4 +33,17 @@ class RuntimeLegalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Missing original"):verify()
             index["components"]=[]
             with self.assertRaisesRegex(ValueError,"coverage mismatch"):verify()
+            # Exact upstream release source text can cover license-less jars.
+            index["components"]=[record];index["textSha256"]=[]
+            (runtime/"texts"/(h+".txt")).unlink()
+            (root/"licenses").mkdir()
+            path=root/"licenses/exact.txt";path.write_bytes(b"upstream original")
+            for item in (manifest["components"][0],record):
+                item.update(licenseText="licenses/exact.txt",licenseTextSha256=sha256(path.read_bytes()),
+                            licenseSource="https://example.org/tag/1/LICENSE.txt")
+            (root/"docs/runtime-license-inventory.json").write_text(json.dumps(manifest))
+            # An independent original NOTICE must still exist somewhere in real graph.
+            with self.assertRaisesRegex(ValueError,"No original runtime notices"):verify()
+            path.write_bytes(b"altered")
+            with self.assertRaisesRegex(ValueError,"authoritative license text"):verify()
 if __name__=="__main__":unittest.main()
