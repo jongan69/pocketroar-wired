@@ -116,12 +116,22 @@ final class UsbCameraSource extends VideoSource {
             // Pinned CameraHelper delivers state callbacks on its main Handler. The raw
             // frame callback alone is a native producer thread; post its admission below.
             boolean owns() { return helper == h && running && lifecycle == attempt; }
+            void notifyLost(String message) {
+                // RootEncoder release may join its worker; do not invoke observer reset
+                // while holding our monitor. Close the gate first, then notify on UI.
+                ui.post(() -> {
+                    synchronized (UsbCameraSource.this) {
+                        if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.CLOSED) return;
+                    }
+                    observer.lost(message);
+                });
+            }
             void unavailable(String message) {
-                if (owns() && attempt.close()) observer.lost(message);
+                if (owns() && attempt.close()) notifyLost(message);
             }
             boolean admitted(UsbPreviewLifecycle.Decision decision) {
                 if (decision == UsbPreviewLifecycle.Decision.ABORT && owns()) {
-                    observer.lost("USB attachment or permission changed; reconnect one camera and tap Connect source.");
+                    notifyLost("USB attachment or permission changed; reconnect one camera and tap Connect source.");
                 }
                 return decision == UsbPreviewLifecycle.Decision.ADVANCE;
             }
@@ -178,8 +188,8 @@ final class UsbCameraSource extends VideoSource {
                                     if (!admitted(attempt.firstFrame(identity(d), identity(current), permitted(current)))) return;
                                     try { h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW); }
                                     catch (RuntimeException ignored) { /* The single first-frame admission is already closed. */ }
-                                    observer.ready(profile.label() + " USB frame received: " + real.width + "×" + real.height + " at " + real.fps + " fps (library mode); output 720p30.");
                                 }
+                                observer.ready(profile.label() + " USB frame received: " + real.width + "×" + real.height + " at " + real.fps + " fps (library mode); output 720p30.");
                             });
                         }, UVCCamera.PIXEL_FORMAT_RAW);
                         h.startPreview();
@@ -192,7 +202,7 @@ final class UsbCameraSource extends VideoSource {
                 synchronized (UsbCameraSource.this) {
                     // Close synchronously on the state callback queue. A previously queued
                     // raw-frame callback cannot promote a detached or cancelled session.
-                    if (owns() && attempt.fail(identity(d))) observer.lost(message);
+                    if (owns() && attempt.fail(identity(d))) notifyLost(message);
                 }
             }
             @Override public void onCameraClose(UsbDevice d) { loss(d, "USB camera closed."); }
@@ -211,9 +221,12 @@ final class UsbCameraSource extends VideoSource {
         try { h.setStateCallback(callback); }
         catch (RuntimeException ignored) {
             attempt.close();
-            ui.post(() -> { synchronized (UsbCameraSource.this) {
-                if (helper == h && running && lifecycle == attempt) observer.lost("Could not watch for USB camera.");
-            } });
+            ui.post(() -> {
+                synchronized (UsbCameraSource.this) {
+                    if (helper != h || !running || lifecycle != attempt) return;
+                }
+                observer.lost("Could not watch for USB camera.");
+            });
             return;
         }
         ui.post(new Runnable() {
