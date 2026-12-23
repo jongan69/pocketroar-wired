@@ -82,6 +82,17 @@ android {
 }
 dependencies {
   implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
+  // RootEncoder's WHIP module transitively brings these four crypto
+  // artifacts even though Wired's release RtmpStream does not use WHIP.
+  // Retain the SDK graph; require a matched, official current patch release.
+  constraints {
+    ['bcpkix','bcprov','bctls','bcutil'].each { module ->
+      implementation("org.bouncycastle:${module}-jdk15to18") {
+        version { strictly '1.87' }
+        because 'Matched upstream security release for CVE-2026-8763 and subsequent security/correctness fixes'
+      }
+    }
+  }
   implementation files('libs/UVCAndroid-sony-bulk-patched.aar')
   runtimeOnly 'androidx.core:core:1.13.1'
   runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
