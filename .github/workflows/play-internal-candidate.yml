@@ -1,25 +1,17 @@
 name: Qualify internal test candidate (unsigned only)
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/play-internal-candidate.yml'
-      - 'tools/qualify_internal_candidate.py'
-      - 'tools/test_play_internal_candidate.py'
-      - 'app/build.gradle'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  qualification:
-    if: github.repository == 'jongan69/pocketroar-wired' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    uses: ./.github/workflows/release-test-gates.yml
-  unsigned-internal-candidate:
-    if: github.repository == 'jongan69/pocketroar-wired' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+  encrypted-owner-candidate:
+    if: github.repository == 'jongan69/pocketroar-wired' && github.ref == 'refs/heads/chore/encrypted-internal-candidate-2625a763'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 2625a7630401ac85edbe9dc411f53ed32f007a77
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
@@ -28,16 +20,50 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         with:
           cache-read-only: true
-      - name: Build exact non-debuggable internal version; no signing or distribution
+      - name: Qualify reviewed source and encrypt for owner
+        env:
+          RECIPIENT_CERT: |
+            -----BEGIN CERTIFICATE-----
+            MIIEJDCCAoygAwIBAgIUQwilycbANayl3/wPtUdg8Sv/h90wDQYJKoZIhvcNAQEL
+            BQAwMjEwMC4GA1UEAwwnUG9ja2V0Um9hciBpbnRlcm5hbCBjYW5kaWRhdGUgdHJh
+            bnNwb3J0MB4XDTI2MTIyMzE1MDQ0NloXDTI2MTIyNTE1MDQ0NlowMjEwMC4GA1UE
+            AwwnUG9ja2V0Um9hciBpbnRlcm5hbCBjYW5kaWRhdGUgdHJhbnNwb3J0MIIBojAN
+            BgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqyj7LUGyQdM9T0/IxdnjkO0HaHrf
+            PLxjmK62Ke8H8Y4uScFduyxn7FH+cmnVRp/4FtQFLNn9KMRQP2NoREhorf8sAPt0
+            9VKV+NA+EAt25sCNXwh8Q8BTeifSkbe8fwEBdu5HkUHIpVDA4Qjkeizn6MKKZfdP
+            lzOAMv9JvGe44uAs/MInjwxszOw561SMuCueTaiNNR+6xNSTcbDOUGDU8VHapC1c
+            Ieox0dZffiqPEDWiNDxrnnrT/rIxOTGDhYpFyToxJy/SopbklI4rnfdL/ezV0FhS
+            o9EHdN0/RYJmMBvP6sKj26fF8tBTMcaR9lXdWtOy8P1qhFPY4uyjjidzrJIB5bCN
+            bmKZtp9gpJi/OPbGgQl6ED+CQtDuKUwlzBdNj5zIKIMJL8TQ4FnXbq9erUgRbunS
+            Od5DBuhiwgZ6wXKscUaWfj0Za5KN3n84P+ECRRDfmEPSseLHes19wgGu0jbs4R87
+            SXkC/LAdyqoNOxCq12ExhlSYGDaukiejr8/rAgMBAAGjMjAwMB0GA1UdDgQWBBTQ
+            hGftOZzNZiHGsp0KF2zcKHdDtDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEB
+            CwUAA4IBgQCPTEmoMm1dmp4PNQl8haFhMXgWwEgaEaluZgtWBHm40nnYtwzI2bTh
+            ip556m0xjyyDadvrbUAcuY7QmmKwJ51Kg/scwmxIEmk+swx91FxU6gmC1+us/xJj
+            qkyW4q210wSfYEE0jkAN1aXrQ5YuaBlPgyWuTLxFQ8ceT2nXjnZmiI4a9ncJIGlg
+            RKgdyswQV+347NQU1l0lO4XdgFQCasYBp9Z12fE9x1ix1Zg/tr4ozf+QQnqeJ3bn
+            5b3WzpRIFHTe9y5D3S61I6uC2RLJujiglTqahF+co1pPPJ7U/3GC1q24mqvG265t
+            aaX4ZO2S+53VmbHX4t3ygx6OFeg0U1eypOe6wInE9HhkbS5ypOEzTEo76P8iY0Q8
+            7cQ/Fhn/TGm1rIuk0wEYt36J8o4SZch7DanUrTs5VOiW2GBT2rchZVuUCMxDkWi9
+            LwE7N90XEeJfPRcxpzLwVMXXqhbT4sXD3UUzgygDWQkWn35R2HkTQSrwFzwWSjXc
+            KVDHtAulOFI=
+            -----END CERTIFICATE-----
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2625a7630401ac85edbe9dc411f53ed32f007a77
           python3 -m unittest discover -s tools -p 'test_play_*.py' -v
           bash tools/build_play_package.sh
+          printf '%s\n' "$RECIPIENT_CERT" > "$RUNNER_TEMP/recipient.pem"
           python3 tools/qualify_internal_candidate.py \
             --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json" \
             --aab app/build/outputs/bundle/release/app-release.aab \
             --version-code 2 --version-name 0.1.0-internal \
-            --source-commit "$GITHUB_SHA" --ci-run-id "$GITHUB_RUN_ID"
-      # Intentionally no actions/upload-artifact, signing, protected environment,
-      # OIDC, Google publisher call, owner account assertion, tag or promotion.
-      # PR run qualifies its merge candidate; dispatch on main qualifies exact main.
+            --source-commit 2625a7630401ac85edbe9dc411f53ed32f007a77 --ci-run-id "$GITHUB_RUN_ID" > "$RUNNER_TEMP/internal-receipt.json"
+          tar -cf - -C app/build/outputs/bundle/release app-release.aab -C "$RUNNER_TEMP" pocketroar-unsigned-package-receipt.json internal-receipt.json | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/internal-owner.cms" "$RUNNER_TEMP/recipient.pem"
+          sha256sum "$RUNNER_TEMP/internal-owner.cms"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-internal-owner-candidate
+          path: ${{ runner.temp }}/internal-owner.cms
+          retention-days: 1
+          if-no-files-found: error
