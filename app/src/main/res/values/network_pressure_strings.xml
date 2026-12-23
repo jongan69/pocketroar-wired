@@ -1,0 +1,13 @@
+<resources>
+    <item type="id" name="reduce_video_bitrate" />
+    <string name="network_reduce_video_bitrate">Reduce video bitrate</string>
+    <string name="network_reduce_to">Request %1$d kb/s video</string>
+    <string name="network_badge_audio_drops">AUDIO DROPS</string>
+    <string name="network_badge_pressure">LINK PRESSURE</string>
+    <string name="network_status_unknown">Sender metrics unavailable or settling</string>
+    <string name="network_status_clear">Sender queue clear</string>
+    <string name="network_status_pressure">Sustained sender congestion</string>
+    <string name="network_status_audio_drops">Recent audio packet drops</string>
+    <string name="network_lower_requested">Requested lower video bitrate (%1$d kb/s); audio unchanged. Check platform playback.</string>
+    <string name="network_lower_failed">This encoder did not accept the bitrate request. Continuing at the last requested setting.</string>
+</resources>

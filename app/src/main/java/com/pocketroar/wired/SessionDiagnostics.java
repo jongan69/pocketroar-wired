@@ -25,6 +25,8 @@ final class SessionDiagnostics {
     private final Counter video = new Counter(), audio = new Counter();
     private final Counter videoDropped = new Counter(), audioDropped = new Counter();
     private long throughput = -1, throughputPeak = -1, queuePeak = -1;
+    private NetworkPressureMonitor.Status pressure;
+    private long pressureChanges;
     private int target, fps;
     private DeviceReadiness.Link link;
     private DeviceReadiness.Internet internet;
@@ -62,6 +64,12 @@ final class SessionDiagnostics {
     void queue(long bytes) {
         if (stop >= 0 || bytes < 0) return;
         queuePeak = Math.max(queuePeak, bytes);
+    }
+
+    void networkPressure(NetworkPressureMonitor.Status value) {
+        if (stop >= 0 || value == null) return;
+        if (pressure != null && pressure != value) pressureChanges = add(pressureChanges,1);
+        pressure = value;
     }
 
     void device(DeviceReadiness.Snapshot s) {
@@ -105,6 +113,7 @@ final class SessionDiagnostics {
             + (fps > 0 ? fps + " fps cap" : "—")
             + "\nMeasured upload: " + rate(throughput) + " last / " + rate(throughputPeak) + " peak"
             + "\nPeak queue: " + (queuePeak >= 0 ? queuePeak / 1024 + " KiB" : "—")
+            + "\nSender pressure: " + label(pressure) + " • " + change(pressure,pressureChanges,"changes")
             + "\n\nNetwork: " + label(link) + " • " + change(link, linkChanges, "link changes")
             + "\nInternet validation: " + label(internet) + " • " + change(internet, validationChanges, "changes")
             + "\nThermal: " + label(heat) + " • " + change(heat, heatChanges, "changes")
