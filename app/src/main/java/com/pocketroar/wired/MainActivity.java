@@ -288,6 +288,15 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Close", null)
             .show());
 
+        Button privacyPolicy = button(getString(R.string.privacy_policy_action));
+        privacyPolicy.setId(R.id.privacy_policy);
+        addSpaced(options, privacyPolicy, 4);
+        privacyPolicy.setOnClickListener(v -> {
+            if (engine != null) { put("Stop the current session before opening the privacy policy."); return; }
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url)))); }
+            catch (RuntimeException ignored) { put(getString(R.string.privacy_policy_open_failed)); }
+        });
+
         connect.setOnClickListener(v -> {
             pendingLabStart = false;
             if (missingPermission()) {

@@ -1,0 +1,5 @@
+<resources>
+    <string name="privacy_policy_action">Privacy policy</string>
+    <string name="privacy_policy_url" translatable="false">https://pages.jongan.com/pocketroar-wired/</string>
+    <string name="privacy_policy_open_failed">Open the PocketRoar Wired privacy policy in your browser.</string>
+</resources>
