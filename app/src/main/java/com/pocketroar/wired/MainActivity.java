@@ -63,7 +63,9 @@ public final class MainActivity extends Activity {
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
-    private Spinner destination, quality;
+    private Spinner destination, quality, sourcePicker;
+    private StreamSourceChoice pendingSourceChoice;
+    private PhoneCameraSource phoneCamera;
     private CheckBox pattern, adaptive, keepCameraRecovery;
     private Button recoveryMicButton;
     private StableCameraCompositor cameraBridge;
@@ -236,6 +238,14 @@ public final class MainActivity extends Activity {
                     } else put("Unable to forget the destination; retry when the phone is unlocked.");
                 }).show();
         });
+        sourcePicker = spinner(java.util.Arrays.stream(StreamSourceChoice.values()).map(s -> s.label).toArray(String[]::new));
+        sourcePicker.setId(R.id.stream_source_choice);
+        sourcePicker.setSelection(StreamSourceChoice.initial(
+            PhoneCameraSource.available(this, StreamSourceChoice.PHONE_BACK),
+            PhoneCameraSource.available(this, StreamSourceChoice.PHONE_FRONT),
+            UsbCameraSource.soleCamera(this) != null).ordinal());
+        options.addView(section("CAMERA SOURCE"));
+        options.addView(sourcePicker);
         quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
@@ -324,6 +334,8 @@ public final class MainActivity extends Activity {
             pendingLabStart = false;
             if (missingPermission()) {
                 pendingStart = true;
+                pendingSourceChoice = sourceChoice();
+                controls();
                 requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO}, PERMS);
             } else prepare();
         });
@@ -366,9 +378,28 @@ public final class MainActivity extends Activity {
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
+        sourcePicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (engine == null && !pendingStart) put(sourceInstruction());
+                controls();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        pattern.setOnCheckedChangeListener((view, checked) -> controls());
         setContentView(root);
-        put("Connect one camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source.");
+        put(sourceInstruction());
         controls();
+    }
+
+    private StreamSourceChoice sourceChoice() {
+        int selected = sourcePicker == null ? -1 : sourcePicker.getSelectedItemPosition();
+        return selected < 0 || selected >= StreamSourceChoice.values().length
+            ? StreamSourceChoice.PHONE_BACK : StreamSourceChoice.values()[selected];
+    }
+    private String sourceInstruction() {
+        return sourceChoice() == StreamSourceChoice.USB
+            ? "Connect one external camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source."
+            : "Select a phone camera, then tap Connect source. No USB camera required.";
     }
 
     private int dp(float size) { return studio.dp(size); }
@@ -424,8 +455,15 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(code,permissions,results);
         if (code == PERMS && pendingStart) {
             pendingStart = false;
-            if (!missingPermission()) prepare();
-            else { pendingLabStart = false; put("Camera and microphone permission are required."); }
+            StreamSourceChoice requested = pendingSourceChoice;
+            pendingSourceChoice = null;
+            if (!missingPermission() && requested == sourceChoice()) { controls(); prepare(); }
+            else {
+                pendingLabStart = false;
+                put(missingPermission() ? "Camera and microphone permission are required. Tap Connect source to retry."
+                    : "Camera selection changed. Tap Connect source again.");
+                controls();
+            }
         }
     }
 
@@ -510,15 +548,17 @@ public final class MainActivity extends Activity {
     private void controls() {
         renderMonitorBadge();
         boolean idle = engine == null;
-        connect.setEnabled(idle);
-        checkUsb.setEnabled(idle);
+        connect.setEnabled(idle && !pendingStart);
+        checkUsb.setEnabled(idle && sourceChoice() == StreamSourceChoice.USB);
+        checkUsb.setVisibility(sourceChoice() == StreamSourceChoice.USB ? View.VISIBLE : View.GONE);
+        sourcePicker.setEnabled(idle && !pendingStart);
         creatorSetup.setEnabled(idle);
         kickDraft.setEnabled(idle);
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
         go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
+        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || state == State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         adaptive.setEnabled(idle);
@@ -526,7 +566,9 @@ public final class MainActivity extends Activity {
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
-        keepCameraRecovery.setEnabled(idle);
+        boolean wiredRecovery = labAvailable && sourceChoice() == StreamSourceChoice.USB && !pattern.isChecked();
+        keepCameraRecovery.setEnabled(idle && wiredRecovery);
+        keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
         if (recoveryMicButton != null) {
             recoveryMicButton.setVisibility(recoveryMic != null ? View.VISIBLE : View.GONE);
             recoveryMicButton.setEnabled(recoveryMic != null && state == State.PUBLISHING);
@@ -546,13 +588,21 @@ public final class MainActivity extends Activity {
         pendingLabStart = true;
         if (missingPermission()) {
             pendingStart = true;
+            pendingSourceChoice = sourceChoice();
+            controls();
             requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO},PERMS);
         } else prepare();
     }
 
     private void prepare() {
         if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (missingPermission()) { pendingLabStart = false; put("Camera and microphone permission are required. Tap Connect source to retry."); return; }
+        final StreamSourceChoice selectedSource = sourceChoice();
         final boolean synthetic = labAvailable && pattern.isChecked();
+        if (!synthetic && selectedSource.phone() && !PhoneCameraSource.available(this, selectedSource)) {
+            pendingLabStart = false;
+            put(selectedSource.label + " unavailable. Choose another camera and tap Connect source."); return;
+        }
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
             pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
         }
@@ -562,7 +612,8 @@ public final class MainActivity extends Activity {
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
-        final boolean recover = CameraRecovery.canArm(labAvailable, synthetic, keepCameraRecovery.isChecked());
+        final boolean recover = selectedSource == StreamSourceChoice.USB
+            && CameraRecovery.canArm(labAvailable, synthetic, keepCameraRecovery.isChecked());
         try {
             MicrophoneSource audio = new MicrophoneSource();
             VideoSource source;
@@ -573,8 +624,14 @@ public final class MainActivity extends Activity {
             } else if (synthetic) {
                 audio.mute(); // Do not transmit microphone audio in a synthetic lab benchmark.
                 source = new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")));
+            } else if (selectedSource.phone()) {
+                source = phoneCamera = new PhoneCameraSource(getApplicationContext(), ui, new CameraInputSource.Observer() {
+                    @Override public void waiting(String message) { if (generation == g) put(message); }
+                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
+                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
+                }, selectedSource);
             } else {
-                source = new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
+                source = new UsbCameraSource(getApplicationContext(), ui, new CameraInputSource.Observer() {
                     @Override public void waiting(String message) { if (generation == g) put(message); }
                     @Override public void ready(String message) { MainActivity.this.ready(g, message); }
                     @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
@@ -590,13 +647,16 @@ public final class MainActivity extends Activity {
             configuredBitrate = b;
             if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0)
                 || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
-                reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
+                reset(selectedSource.phone() && !synthetic
+                    ? "This phone camera could not accept a supported landscape mode or the microphone settings. Try another source."
+                    : "This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
             }
             if (recover && !preferBuiltInMicrophone(audio)) {
                 reset("Phone microphone preference was unavailable. Connect without experimental camera recovery to use the normal audio path."); return;
             }
             state = State.PREVIEW;
-            put(synthetic ? "Starting private lab pattern…" : "Waiting for a real USB camera frame…");
+            put(synthetic ? "Starting private lab pattern…" : selectedSource.phone()
+                ? "Waiting for moving phone camera images…" : "Waiting for a real USB camera frame…");
             s.startPreview(preview,false);
             if (recover) ui.post(() -> pollCameraRecovery(g));
             if (overlayMode != 0) {
@@ -614,7 +674,9 @@ public final class MainActivity extends Activity {
             controls();
             if (!recover) ui.postDelayed(() -> {
                 if (generation == g && state == State.PREVIEW)
-                    reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage() : "No usable test frame arrived.");
+                    reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage()
+                        : source instanceof PhoneCameraSource ? "No moving phone camera frame arrived. Connect again or choose another camera."
+                        : "No usable test frame arrived.");
             }, 20_000);
         } catch (RuntimeException ignored) {
             reset("Could not start the preview or the encoder.");
@@ -721,6 +783,9 @@ public final class MainActivity extends Activity {
         if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
             put("Wait for a real USB camera preview before starting."); return;
         }
+        if (phoneCamera != null && !phoneCamera.readyNow()) {
+            reset("Phone camera preview is no longer ready. Connect source again."); return;
+        }
         final StreamPolicy.Mode m = mode();
         if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
             put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
@@ -749,6 +814,9 @@ public final class MainActivity extends Activity {
         if (g != generation || engine == null || state != State.READY) return;
         if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
             put("Camera preview is no longer ready. Connect again."); return;
+        }
+        if (phoneCamera != null && !phoneCamera.readyNow()) {
+            reset("Phone camera preview is no longer ready. Connect source again."); return;
         }
         state = State.CONNECTING;
         everSent = false;
@@ -923,6 +991,8 @@ public final class MainActivity extends Activity {
         if (cameraRecovery != null) cameraRecovery.close();
         cameraRecovery = null;
         cameraBridge = null;
+        phoneCamera = null;
+        pendingSourceChoice = null;
         recoveryMic = null;
         controller = null;
         framePressure = null;

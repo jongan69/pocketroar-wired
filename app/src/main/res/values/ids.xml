@@ -2,6 +2,7 @@
     <item type="id" name="device_status" />
     <item type="id" name="monitor_state" />
     <item type="id" name="camera_monitor" />
+    <item type="id" name="stream_source_choice" />
     <item type="id" name="studio_settings" />
     <item type="id" name="privacy_policy" />
     <item type="id" name="open_source_notices" />

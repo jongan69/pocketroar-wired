@@ -99,7 +99,7 @@ final class StableCameraCompositor extends VideoSource {
         if (current == null) throw new IllegalStateException("Bridge is not running");
         current.handler.post(() -> {
             if (worker == current) {
-                if (!fixtureMode || current.usbCandidate != null)
+                if (!fixtureMode || current.cameraCandidate != null)
                     current.retireCandidate("Camera switched to slate");
                 else if (current.phase != Phase.ORIGINAL) return;
                 current.phase = Phase.SLATE;
@@ -137,7 +137,7 @@ final class StableCameraCompositor extends VideoSource {
 
     boolean cameraAvailable() {
         Worker current = worker;
-        UsbCameraSource camera = current == null ? null : current.usbCandidate;
+        CameraInputSource camera = current == null ? null : current.cameraCandidate;
         return current != null && worker == current && presented == Phase.REPLACEMENT
             && !candidatePending && current.usbApproved && camera != null && camera.readyNow();
     }
@@ -224,7 +224,7 @@ final class StableCameraCompositor extends VideoSource {
         EGLConfig config;
         SurfaceTexture replacementTexture;
         Surface replacementSurface;
-        volatile UsbCameraSource usbCandidate;
+        volatile CameraInputSource cameraCandidate;
         volatile boolean usbApproved;
         long nextIdentityCheckMs;
         volatile long candidateEpoch;
@@ -306,7 +306,7 @@ final class StableCameraCompositor extends VideoSource {
                     @Override public void ready(String ignored) {
                         // The current USB lifecycle has proven an actual frame. Independently
                         // require a latched drawable input and successful output swap before cutover.
-                        if (worker == Worker.this && candidateEpoch == epoch && usbCandidate != null)
+                        if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate != null)
                             usbApproved = true;
                     }
                     @Override public void lost(String status) {
@@ -315,7 +315,7 @@ final class StableCameraCompositor extends VideoSource {
                             retireCandidate(status);
                     }
                 }, expected);
-                usbCandidate = camera;
+                cameraCandidate = camera;
                 if (!camera.init(W, H, StreamPolicy.FPS, 0))
                     throw new IllegalStateException("Camera candidate rejected output format");
                 if (worker != this || SystemClock.elapsedRealtime() >= deadline) {
@@ -362,8 +362,8 @@ final class StableCameraCompositor extends VideoSource {
             phase = Phase.SLATE;
             stagedIdentity = null;
             candidateResult = reason;
-            UsbCameraSource candidate = usbCandidate;
-            usbCandidate = null;
+            CameraInputSource candidate = cameraCandidate;
+            cameraCandidate = null;
             if (candidate != null) candidate.release();
             // Each attempt owns a fresh GL name and BufferQueue. Never reconnect the
             // next helper to a surface whose old async producer is being released.
@@ -426,12 +426,12 @@ final class StableCameraCompositor extends VideoSource {
                 }
 
                 long nowMs = SystemClock.elapsedRealtime();
-                if (usbCandidate != null && usbApproved && nowMs >= nextIdentityCheckMs) {
+                if (cameraCandidate != null && usbApproved && nowMs >= nextIdentityCheckMs) {
                     nextIdentityCheckMs = nowMs + 500;
-                    if (!usbCandidate.readyNow()) retireCandidate("USB attachment or permission changed; slate restored");
+                    if (!cameraCandidate.readyNow()) retireCandidate("USB attachment or permission changed; slate restored");
                 }
                 Phase frame = phase;
-                if (inputReady && (usbCandidate == null || usbApproved)) {
+                if (inputReady && (cameraCandidate == null || usbApproved)) {
                     try {
                         sample();
                         if (readiness == null || readiness.eligibleForOutput(SystemClock.elapsedRealtime()))
@@ -593,7 +593,7 @@ final class StableCameraCompositor extends VideoSource {
 
         void cleanup() {
             try {
-                if (readiness != null || usbCandidate != null) retireCandidate("Replacement candidate stopped");
+                if (readiness != null || cameraCandidate != null) retireCandidate("Replacement candidate stopped");
                 if (replacementTexture != null) replacementTexture.setOnFrameAvailableListener(null);
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);

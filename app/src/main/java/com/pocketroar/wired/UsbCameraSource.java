@@ -12,7 +12,6 @@ import com.herohan.uvcapp.CameraException;
 import com.herohan.uvcapp.ICameraHelper;
 import com.pedro.encoder.input.sources.OrientationConfig;
 import com.pedro.encoder.input.sources.OrientationForced;
-import com.pedro.encoder.input.sources.video.VideoSource;
 import com.serenegiant.usb.Size;
 import com.serenegiant.usb.UVCCamera;
 import com.serenegiant.utils.UVCUtils;
@@ -20,12 +19,7 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 // One camera session; the UVC library renders onto the shared encoder/preview input Surface.
-final class UsbCameraSource extends VideoSource {
-    interface Observer {
-        void waiting(String status);
-        void ready(String message);
-        void lost(String status);
-    }
+final class UsbCameraSource extends CameraInputSource {
     private final Handler ui;
     private final Context context;
     private volatile String stage = "No USB camera detected.";
@@ -106,7 +100,7 @@ final class UsbCameraSource extends VideoSource {
         } catch (RuntimeException ignored) { return null; }
     }
 
-    synchronized boolean readyNow() {
+    @Override synchronized boolean readyNow() {
         try {
             UsbDevice d = soleVideoDevice();
             return running && lifecycle != null && lifecycle.stillReady(identity(d), permitted(d));
