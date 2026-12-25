@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.FeatureInfo;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
@@ -31,6 +32,18 @@ public final class NativePhonePreviewDeviceTest {
         AccessibilityServiceInfo info = inst.getUiAutomation().getServiceInfo();
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         inst.getUiAutomation().setServiceInfo(info);
+        try {
+            FeatureInfo[] features = context.getPackageManager()
+                .getPackageInfo(context.getPackageName(), PackageManager.GET_CONFIGURATIONS).reqFeatures;
+            boolean declaredUsb = false;
+            if (features != null) for (FeatureInfo feature : features) {
+                if (PackageManager.FEATURE_USB_HOST.equals(feature.name)) {
+                    declaredUsb = true;
+                    assertEquals("Merged APK cannot require USB host", 0, feature.flags & FeatureInfo.FLAG_REQUIRED);
+                }
+            }
+            assertTrue("USB feature declaration retained as optional", declaredUsb);
+        } catch (PackageManager.NameNotFoundException impossible) { throw new AssertionError(impossible); }
         assertNull("No UVC device is needed", UsbCameraSource.soleCamera(context));
         assertTrue("Configure an emulated back camera", PhoneCameraSource.available(context, StreamSourceChoice.PHONE_BACK));
         assertTrue("Configure an emulated front camera", PhoneCameraSource.available(context, StreamSourceChoice.PHONE_FRONT));
