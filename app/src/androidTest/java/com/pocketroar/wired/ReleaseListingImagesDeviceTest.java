@@ -58,8 +58,12 @@ public final class ReleaseListingImagesDeviceTest {
             });
             inst.waitForIdleSync();
             capture(inst,activity,"wired-listing-03-quality.png");
+            inst.runOnMainSync(()->activity.<Spinner>findViewById(R.id.stream_source_choice).setSelection(StreamSourceChoice.USB.ordinal()));
+            inst.waitForIdleSync();
             inst.runOnMainSync(()->{
-                button(activity,"Check USB connection").performClick();
+                Button check=button(activity,"Check USB connection");
+                assertTrue("Explicit USB source exposes the device check",check.isShown());
+                check.performClick();
                 ScrollView options=activity.findViewById(R.id.studio_settings);
                 options.fullScroll(View.FOCUS_DOWN);
             });
