@@ -40,6 +40,10 @@ final class UsbPreviewLifecycle {
         return advance(Stage.WAITING_FRAME, Stage.READY, event, soleCurrent, permission);
     }
 
+    synchronized boolean stillReady(Attachment soleCurrent, boolean permission) {
+        return stage == Stage.READY && permission && selected != null && selected.equals(soleCurrent);
+    }
+
     synchronized boolean fail(Attachment event) {
         if (stage == Stage.CLOSED || selected == null || !selected.equals(event)) return false;
         stage = Stage.CLOSED;

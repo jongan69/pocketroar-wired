@@ -30,13 +30,18 @@ final class UsbCameraSource extends VideoSource {
     private final Context context;
     private volatile String stage = "No USB camera detected.";
     private final Observer observer;
+    private final CameraRecovery.Identity expectedModel;
     private volatile CameraHelper helper;
     private volatile boolean running;
     private UsbPreviewLifecycle lifecycle;
     private Surface pipe;
 
     UsbCameraSource(Context context, Handler ui, Observer observer) {
+        this(context, ui, observer, null);
+    }
+    UsbCameraSource(Context context, Handler ui, Observer observer, CameraRecovery.Identity expectedModel) {
         this.context = context.getApplicationContext(); this.ui = ui; this.observer = observer;
+        this.expectedModel = expectedModel;
     }
 
     static String inspect(Context context) {
@@ -80,7 +85,7 @@ final class UsbCameraSource extends VideoSource {
             device.getDeviceName(), device.getDeviceId(), device.getVendorId(), device.getProductId());
     }
 
-    private UsbDevice soleVideoDevice() {
+    private static UsbDevice soleVideoDevice(Context context) {
         UsbManager manager = context.getSystemService(UsbManager.class);
         if (manager == null) return null;
         UsbDevice sole = null;
@@ -90,6 +95,22 @@ final class UsbCameraSource extends VideoSource {
             sole = candidate;
         }
         return sole;
+    }
+
+    private UsbDevice soleVideoDevice() { return soleVideoDevice(context); }
+
+    static CameraRecovery.Identity soleCamera(Context context) {
+        try {
+            UsbDevice d = soleVideoDevice(context);
+            return d == null ? null : new CameraRecovery.Identity(d.getVendorId(), d.getProductId());
+        } catch (RuntimeException ignored) { return null; }
+    }
+
+    synchronized boolean readyNow() {
+        try {
+            UsbDevice d = soleVideoDevice();
+            return running && lifecycle != null && lifecycle.stillReady(identity(d), permitted(d));
+        } catch (RuntimeException ignored) { return false; }
     }
 
     private boolean permitted(UsbDevice device) {
@@ -172,6 +193,7 @@ final class UsbCameraSource extends VideoSource {
                 synchronized (UsbCameraSource.this) {
                     if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.SCANNING || !videoCamera(d)) return;
                     UsbDevice live = soleVideoDevice();
+                    if (expectedModel != null && (live == null || !expectedModel.matches(live.getVendorId(), live.getProductId()))) return;
                     if (!attempt.select(identity(d), identity(live))) {
                         stage = inspect(context);
                         observer.waiting(stage);
