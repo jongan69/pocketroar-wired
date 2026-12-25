@@ -64,7 +64,11 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality;
-    private CheckBox pattern, adaptive;
+    private CheckBox pattern, adaptive, keepCameraRecovery;
+    private Button recoveryMicButton;
+    private StableCameraCompositor cameraBridge;
+    private CameraRecovery cameraRecovery;
+    private MicrophoneSource recoveryMic;
     private AdaptiveVideoBitrate controller;
     private AdaptiveFramePressure framePressure;
     private NetworkPressureMonitor networkPressure;
@@ -265,6 +269,17 @@ public final class MainActivity extends Activity {
         pattern.setMinimumHeight(dp(48));
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
+        keepCameraRecovery = new CheckBox(this);
+        keepCameraRecovery.setText("Keep stream and mic running on camera loss (experimental, up to 20 min)");
+        keepCameraRecovery.setTextSize(13);
+        keepCameraRecovery.setTextColor(TEXT);
+        keepCameraRecovery.setMinimumHeight(dp(48));
+        keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(keepCameraRecovery);
+        recoveryMicButton = button("Mute microphone");
+        recoveryMicButton.setVisibility(View.GONE);
+        recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
+        addSpaced(options, recoveryMicButton, 4);
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
@@ -471,7 +486,9 @@ public final class MainActivity extends Activity {
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.AUDIO_DROPS)
+                if (cameraRecovery != null && cameraRecovery.holding())
+                    studio.pill(monitorBadge, "CAMERA RECONNECT", AMBER, AMBER_SHADE);
+                else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.AUDIO_DROPS)
                     studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
                 else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.CONGESTED)
                     studio.pill(monitorBadge,getString(R.string.network_badge_pressure),AMBER,AMBER_SHADE);
@@ -509,6 +526,12 @@ public final class MainActivity extends Activity {
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
+        keepCameraRecovery.setEnabled(idle);
+        if (recoveryMicButton != null) {
+            recoveryMicButton.setVisibility(recoveryMic != null ? View.VISIBLE : View.GONE);
+            recoveryMicButton.setEnabled(recoveryMic != null && state == State.PUBLISHING);
+            if (recoveryMic != null) recoveryMicButton.setText(recoveryMic.isMuted() ? "Resume microphone" : "Mute microphone");
+        }
         server.setEnabled(editable);
         key.setEnabled(editable);
         updateReliefControl();
@@ -539,16 +562,24 @@ public final class MainActivity extends Activity {
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
+        final boolean recover = CameraRecovery.canArm(labAvailable, synthetic, keepCameraRecovery.isChecked());
         try {
-            VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
-                : new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
+            MicrophoneSource audio = new MicrophoneSource();
+            VideoSource source;
+            if (recover) {
+                cameraRecovery = new CameraRecovery(android.os.SystemClock.elapsedRealtime());
+                recoveryMic = audio;
+                source = cameraBridge = createCameraBridge(g);
+            } else if (synthetic) {
+                audio.mute(); // Do not transmit microphone audio in a synthetic lab benchmark.
+                source = new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")));
+            } else {
+                source = new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
                     @Override public void waiting(String message) { if (generation == g) put(message); }
                     @Override public void ready(String message) { MainActivity.this.ready(g, message); }
                     @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
                 });
-            MicrophoneSource audio = new MicrophoneSource();
-            // Do not transmit microphone audio in a synthetic lab benchmark.
-            if (synthetic) audio.mute();
+            }
             RtmpStream s = new RtmpStream(getApplicationContext(), checker(g), source, audio);
             engine = s;
             s.setVideoCodec(VideoCodec.H264);
@@ -561,9 +592,13 @@ public final class MainActivity extends Activity {
                 || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
                 reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
             }
+            if (recover && !preferBuiltInMicrophone(audio)) {
+                reset("Phone microphone preference was unavailable. Connect without experimental camera recovery to use the normal audio path."); return;
+            }
             state = State.PREVIEW;
             put(synthetic ? "Starting private lab pattern…" : "Waiting for a real USB camera frame…");
             s.startPreview(preview,false);
+            if (recover) ui.post(() -> pollCameraRecovery(g));
             if (overlayMode != 0) {
                 Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
                 ImageFilterRender filter = new ImageFilterRender();
@@ -577,13 +612,99 @@ public final class MainActivity extends Activity {
             }
             updatePreviewStats();
             controls();
-            ui.postDelayed(() -> {
+            if (!recover) ui.postDelayed(() -> {
                 if (generation == g && state == State.PREVIEW)
                     reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage() : "No usable test frame arrived.");
             }, 20_000);
         } catch (RuntimeException ignored) {
             reset("Could not start the preview or the encoder.");
         }
+    }
+
+    private boolean preferBuiltInMicrophone(MicrophoneSource audio) {
+        try {
+            android.media.AudioManager manager = getSystemService(android.media.AudioManager.class);
+            if (manager == null) return false;
+            for (android.media.AudioDeviceInfo device : manager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)) {
+                if (device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC && audio.setPreferredDevice(device)) return true;
+            }
+        } catch (RuntimeException ignored) { }
+        return false;
+    }
+
+    private void toggleRecoveryMicrophone() {
+        MicrophoneSource audio = recoveryMic;
+        if (audio == null || state != State.PUBLISHING) return;
+        try {
+            if (audio.isMuted()) {
+                if (missingPermission()) { put("Microphone permission is required to resume audio."); return; }
+                audio.unMute();
+            } else audio.mute();
+            put(audio.isMuted() ? "Microphone muted." : "Microphone resumed (phone input preferred).");
+            controls();
+        } catch (RuntimeException ignored) { put("Could not change microphone state. Stop to end the stream."); }
+    }
+
+    private StableCameraCompositor createCameraBridge(int g) {
+        return StableCameraCompositor.experimental(true, ui, new StableCameraCompositor.Observer() {
+            boolean current() { return generation == g && cameraBridge != null && cameraRecovery != null && engine != null; }
+            @Override public void cameraPresented(CameraRecovery.Identity identity) {
+                if (!current()) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (!cameraRecovery.presented(identity, now)) {
+                    reset("Camera recovery expired or attachment changed. Stream stopped safely."); return;
+                }
+                if (state == State.PREVIEW) {
+                    ready(g, CameraProfile.forVendor(identity.vendor()).label() + " camera preview ready (stable recovery output).");
+                } else if (state == State.PUBLISHING) {
+                    recoveryKeyframe();
+                    put("USB camera restored on the same stream. Microphone state unchanged.");
+                    controls();
+                }
+            }
+            @Override public void slatePresented() {
+                if (!current() || state == State.PREVIEW) return;
+                if (state != State.PUBLISHING) {
+                    reset("USB camera lost before broadcasting. Connect again to restart."); return;
+                }
+                if (!cameraRecovery.cameraLost(true, android.os.SystemClock.elapsedRealtime())) {
+                    reset("Camera recovery timed out. Broadcast stopped."); return;
+                }
+                recoveryKeyframe();
+                put("Camera disconnected. Sending reconnecting slate; microphone " +
+                    (recoveryMic != null && recoveryMic.isMuted() ? "muted." : "continues (phone input preferred)."));
+                controls();
+            }
+            @Override public void candidateRetired() {
+                if (current()) cameraRecovery.retired(android.os.SystemClock.elapsedRealtime());
+            }
+            @Override public void failure(String ignored) {
+                if (current()) reset("Camera/slate output failed. Stream stopped safely.");
+            }
+        });
+    }
+
+    private void recoveryKeyframe() {
+        try { if (engine != null) engine.requestKeyframe(); } catch (RuntimeException ignored) {}
+    }
+
+    private void pollCameraRecovery(int g) {
+        StableCameraCompositor bridge = cameraBridge;
+        CameraRecovery recovery = cameraRecovery;
+        if (generation != g || bridge == null || recovery == null || engine == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (recovery.expired(now)) {
+            reset(state == State.PREVIEW ? UsbCameraSource.inspect(this) + " No usable frame arrived. Reconnect and retry."
+                : "Camera recovery timed out after 20 minutes. Broadcast stopped."); return;
+        }
+        if (bridge.presented() == StableCameraCompositor.Phase.SLATE) {
+            CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(this);
+            if (recovery.canAttempt(candidate, bridge.candidatePending(), now)) {
+                try { if (!bridge.warmUsb(this, candidate, recovery.beginAttempt(candidate, now))) recovery.retired(now); }
+                catch (RuntimeException ignored) { reset("Could not stage a camera safely. Stream stopped."); return; }
+            }
+        }
+        ui.postDelayed(() -> pollCameraRecovery(g), CameraRecovery.POLL_MS);
     }
 
     private void ready(int g,String message) {
@@ -597,6 +718,9 @@ public final class MainActivity extends Activity {
     }
     private void requestStart() {
         if (state != State.READY || engine == null) return;
+        if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
+            put("Wait for a real USB camera preview before starting."); return;
+        }
         final StreamPolicy.Mode m = mode();
         if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
             put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
@@ -609,7 +733,8 @@ public final class MainActivity extends Activity {
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
+            .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
+                + (cameraRecovery == null ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. Phone microphone is preferred, but Android controls the actual input route."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
@@ -622,6 +747,9 @@ public final class MainActivity extends Activity {
     }
     private void launch(int g,String path) {
         if (g != generation || engine == null || state != State.READY) return;
+        if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
+            put("Camera preview is no longer ready. Connect again."); return;
+        }
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
@@ -736,7 +864,8 @@ public final class MainActivity extends Activity {
         if (sent > 0 && !everSent) {
             everSent = true;
             renderMonitorBadge();
-            put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
+            if (cameraRecovery == null || !cameraRecovery.holding())
+                put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
         stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
             + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
@@ -791,6 +920,10 @@ public final class MainActivity extends Activity {
         if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
         RtmpStream old = engine;
         engine = null;
+        if (cameraRecovery != null) cameraRecovery.close();
+        cameraRecovery = null;
+        cameraBridge = null;
+        recoveryMic = null;
         controller = null;
         framePressure = null;
         networkPressure = null;
