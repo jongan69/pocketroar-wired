@@ -2,7 +2,7 @@
 
 ## Pass video once through the phone
 
-Sony A6700 (UVC / MJPEG at 1280×720/30) → Android USB permission and camera helper → native Surface → one GL path for preview/optional static texture → hardware H.264 → RTMPS directly to the chosen provider. Phone microphone → AAC, clocked by the same session. No JPEG conversion in application code, per-frame bitmap work, screen capture, local transcoding relay, or duplicate encoder. The preview is not proof of a received stream. The source reports its negotiated input and uses a one-shot frame callback only for readiness; the callback is removed rather than copying frames continuously.
+Sony A6700 (UVC / MJPEG at 1280×720/30) → Android USB permission and camera helper → native Surface → one GL path for preview/optional static texture → hardware H.264 → RTMPS directly to the chosen provider. Phone microphone → AAC, clocked by the same session. No JPEG conversion in application code, per-frame bitmap work, screen capture, local transcoding relay, or duplicate encoder. The preview is not proof of a received stream. The source reports its negotiated input and uses either a one-shot native frame callback or two advancing input SurfaceTexture timestamps to establish actual preview readiness; the callback is removed and timestamp polling stops rather than copying frames continuously.
 
 Native Android Activity instead of a second cross-platform runtime is a deliberate choice for this slice. RootEncoder owns the media engine; the Android source owns USB session identity and permission. Pattern generation is reachable only in the private Wi-Fi lab on debug builds. The public destination flow requires explicit per-session confirmation.
 
