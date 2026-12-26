@@ -34,6 +34,55 @@ Before claiming field-ready recovery, implement a source-generation lifecycle wi
 
 References: [Android USB host](https://developer.android.com/develop/connectivity/usb/host), [ADB](https://developer.android.com/tools/adb), [Sony A6700 USB Streaming](https://helpguide.sony.net/ilc/2320/v1/en/contents/211h_usb_streaming.html), [USB-IF UVC specification](https://www.usb.org/document-library/video-class-v15-document-set).
 
+## Hash-bound long-run receiver evidence (issues #8 and #9)
+
+For an explicitly authorized **physical private Wi-Fi lab** session, retain
+the original completed receiver capture outside Git. Run slightly more than
+30 minutes or 90 minutes to leave at least 1,800 or 5,400 seconds of both
+tracks' packet span. Use a stable 720p30 source and the current fixed encoder
+profile. Do not use the deliberately throttled adaptive experiment or a
+public service for this baseline.
+
+```sh
+python3 tools/qualify_receiver.py private-sony-30.flv \
+  --minimum-seconds 1800 --min-video-pps 29 --min-audio-pps 45 \
+  --cadence-window-seconds 10 --max-keyframe-gap 2.2 --bind-capture \
+  > private-sony-30-receiver.json
+python3 tools/qualify_receiver.py private-sony-90.flv \
+  --minimum-seconds 5400 --min-video-pps 29 --min-audio-pps 45 \
+  --cadence-window-seconds 10 --max-keyframe-gap 2.2 --bind-capture \
+  > private-sony-90-receiver.json
+```
+
+These predeclared receiver gates require full H.264/AAC decode, correct
+1280×720/48 kHz stereo layout, monotonic packet timestamps, bounded gaps,
+whole-capture cadence, and the cadence floor in **every complete** 10-second
+media-time window. A high overall average cannot hide a slow or missing
+window; an incomplete last window is excluded from the cadence calculation.
+The explicit keyframe limit checks the flagged intervals and the tail after
+the last flagged video keyframe. The 2.2-second allowance is a receiver test
+bound around the existing two-second keyframe target, not a new encoder
+setting. Defaults for existing short/synthetic qualification are unchanged.
+The optional capture receipt records SHA-256 and byte count only if the
+resolved local file's identity, size and timestamps are unchanged across
+hashing, probing and complete decode; it does not include the local path,
+endpoint, credentials, or any media bytes.
+
+Keep an independent private evidence worksheet linked to each capture
+digest: exact build/Android/camera/firmware/hub and negotiated resolution,
+physical scene motion, actual phone-mic availability and a visible flash
+or audible clap measured at start, middle and end, passive thermal/battery
+samples with times, and sender/drop/queue observations. Do not mistake
+packet timestamp offset for acoustic A/V synchronization; the receiver
+cannot verify the physical mic, camera, heat, or viewer latency. Exercise
+USB denial, actual unplug, deliberate reconnection and Stop separately.
+Main's current public behavior stops on cable loss; a recovery candidate
+must be tested on its own exact build and receiver, not credited from
+synthetic or prior results. Only an explicitly approved Kick channel can
+qualify public playback/audio and offline stop; TikTok eligibility and
+official secure ingest remain separate issue #10. No qualification issue
+is closed by a synthetic or receiver-only pass.
+
 ## Native Sony parser baseline (host C, actual pinned source)
 
 ```sh
