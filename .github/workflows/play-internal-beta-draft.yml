@@ -1,0 +1,210 @@
+name: Prepare next owner-approved internal beta draft (no activation)
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Observe current internal state or prepare one draft
+        required: true
+        type: choice
+        options: [observe, draft]
+      expected_commit:
+        description: Exact current reviewed main commit
+        required: true
+        type: string
+      version_code:
+        description: New internal version code, greater than every uploaded artifact
+        required: false
+        type: string
+      version_name:
+        description: Exact non-production X.Y.Z-internal version
+        required: false
+        type: string
+      previous_version_code:
+        description: Existing active internal version (at least 2)
+        required: false
+        type: string
+      previous_bundle_sha256:
+        description: Exact previously uploaded internal bundle digest
+        required: false
+        type: string
+      expected_target_digest:
+        description: Exact observed active internal track digest
+        required: false
+        type: string
+      unsigned_sha256:
+        description: Owner-reviewed exact unsigned candidate digest from qualification
+        required: false
+        type: string
+      console_exclusive:
+        description: Confirm no pending Console edits or simultaneous API changes
+        required: true
+        type: boolean
+      confirmation:
+        description: Type OBSERVE_INTERNAL_BETA_ONLY or PREPARE_NEXT_INTERNAL_BETA_DRAFT_ONLY
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: pocketroar-play-account-edit
+  cancel-in-progress: false
+env:
+  PLAY_BETA_OPERATION: ${{ inputs.operation }}
+  EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+  INTERNAL_VERSION_CODE: ${{ inputs.version_code }}
+  INTERNAL_VERSION_NAME: ${{ inputs.version_name }}
+  PREVIOUS_VERSION: ${{ inputs.previous_version_code }}
+  PREVIOUS_SHA: ${{ inputs.previous_bundle_sha256 }}
+  EXPECTED_TARGET_DIGEST: ${{ inputs.expected_target_digest }}
+  UNSIGNED_SHA: ${{ inputs.unsigned_sha256 }}
+  PLAY_BETA_CONSOLE_EXCLUSIVE: ${{ inputs.console_exclusive }}
+  PLAY_BETA_CONFIRMATION: ${{ inputs.confirmation }}
+
+jobs:
+  preflight:
+    if: github.repository == 'jongan69/pocketroar-wired' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reject disabled policy, stale/production/lab versions, and missing exact approval before credentials
+        run: |
+          set -euo pipefail
+          if [[ "$PLAY_BETA_OPERATION" == observe ]]; then
+            python3 tools/play_internal_beta_draft.py observe-preflight --expected-commit "$EXPECTED_COMMIT" --confirmation "$PLAY_BETA_CONFIRMATION"
+            exit
+          fi
+          [[ "$PLAY_BETA_OPERATION" == draft ]]
+          python3 tools/play_internal_beta_draft.py preflight \
+            --expected-commit "$EXPECTED_COMMIT" --version-code "$INTERNAL_VERSION_CODE" \
+            --version-name "$INTERNAL_VERSION_NAME" --previous-version "$PREVIOUS_VERSION" \
+            --previous-bundle-sha256 "$PREVIOUS_SHA" --expected-target-digest "$EXPECTED_TARGET_DIGEST" \
+            --unsigned-sha256 "$UNSIGNED_SHA" --confirmation "$PLAY_BETA_CONFIRMATION"
+  qualification:
+    if: inputs.operation == 'draft'
+    needs: preflight
+    uses: ./.github/workflows/release-test-gates.yml
+  observe:
+    if: inputs.operation == 'observe'
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: google-play-internal-beta-draft
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_INTERNAL_BETA_OBSERVE_ENABLED: ${{ vars.PLAY_INTERNAL_BETA_OBSERVE_ENABLED }}
+      PLAY_UPLOAD_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm protected observation scope
+        run: |
+          set -euo pipefail
+          [[ "$PLAY_INTERNAL_BETA_OBSERVE_ENABLED" == true ]]
+          python3 tools/play_internal_beta_draft.py protected-observe-preflight --expected-commit "$EXPECTED_COMMIT" --confirmation "$PLAY_BETA_CONFIRMATION"
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read internal track and artifact versions; discard uncommitted edit
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 tools/play_internal_beta_draft.py observe --expected-commit "$EXPECTED_COMMIT" --confirmation "$PLAY_BETA_CONFIRMATION"
+  draft:
+    if: inputs.operation == 'draft'
+    needs: [preflight, qualification]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: google-play-internal-beta-draft
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PLAY_INTERNAL_BETA_DRAFT_ENABLED: ${{ vars.PLAY_INTERNAL_BETA_DRAFT_ENABLED }}
+      PLAY_UPLOAD_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Repeat exact protected preflight, before build or secrets
+        run: |
+          set -euo pipefail
+          [[ "$PLAY_INTERNAL_BETA_DRAFT_ENABLED" == true ]]
+          python3 tools/play_internal_beta_draft.py protected-preflight \
+            --expected-commit "$EXPECTED_COMMIT" --version-code "$INTERNAL_VERSION_CODE" \
+            --version-name "$INTERNAL_VERSION_NAME" --previous-version "$PREVIOUS_VERSION" \
+            --previous-bundle-sha256 "$PREVIOUS_SHA" --expected-target-digest "$EXPECTED_TARGET_DIGEST" \
+            --unsigned-sha256 "$UNSIGNED_SHA" --confirmation "$PLAY_BETA_CONFIRMATION"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Verify exact nonproduction package before loading signing material
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -v
+          bash tools/build_play_package.sh
+          python3 tools/play_internal_beta_draft.py qualify \
+            --expected-commit "$EXPECTED_COMMIT" --version-code "$INTERNAL_VERSION_CODE" \
+            --version-name "$INTERNAL_VERSION_NAME" --previous-version "$PREVIOUS_VERSION" \
+            --previous-bundle-sha256 "$PREVIOUS_SHA" --expected-target-digest "$EXPECTED_TARGET_DIGEST" \
+            --unsigned-sha256 "$UNSIGNED_SHA" --confirmation "$PLAY_BETA_CONFIRMATION" \
+            --unsigned app/build/outputs/bundle/release/app-release.aab \
+            --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json"
+      - name: Sign exact qualified internal bundle only
+        env:
+          # Shared signer gets the separate protected beta enable flag only in this step.
+          PLAY_DRAFT_UPLOAD_ENABLED: ${{ vars.PLAY_INTERNAL_BETA_DRAFT_ENABLED }}
+          PLAY_UPLOAD_KEYSTORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ vars.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+        run: bash tools/sign_play_bundle.sh
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Prepare next internal draft; never activate or send review
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          python3 tools/play_internal_beta_draft.py prepare \
+            --expected-commit "$EXPECTED_COMMIT" --version-code "$INTERNAL_VERSION_CODE" \
+            --version-name "$INTERNAL_VERSION_NAME" --previous-version "$PREVIOUS_VERSION" \
+            --previous-bundle-sha256 "$PREVIOUS_SHA" --expected-target-digest "$EXPECTED_TARGET_DIGEST" \
+            --unsigned-sha256 "$UNSIGNED_SHA" --confirmation "$PLAY_BETA_CONFIRMATION" \
+            --unsigned app/build/outputs/bundle/release/app-release.aab \
+            --package-receipt "$RUNNER_TEMP/pocketroar-unsigned-package-receipt.json" \
+            --signed "$RUNNER_TEMP/pocketroar-signed-release.aab" \
+            --signed-sha256 "$(cat "$RUNNER_TEMP/pocketroar-signed-aab.sha256")" \
+            --manifest-xml "$RUNNER_TEMP/pocketroar-signed-manifest.xml"
+      - name: Remove ephemeral signing outputs
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/pocketroar-signed-release.aab" "$RUNNER_TEMP/pocketroar-signed-aab.sha256" "$RUNNER_TEMP/pocketroar-signed-manifest.xml"

@@ -11,7 +11,7 @@ EXPECTED = {
 }
 
 
-def verify_reports(directory: Path):
+def verify_reports(directory: Path, *, expected=EXPECTED):
     observed = Counter()
     failed = []
     reports = sorted(directory.glob("TEST-*.xml"))
@@ -26,7 +26,7 @@ def verify_reports(directory: Path):
             observed[key] += 1
             if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
                 failed.append(key)
-    if set(observed) != EXPECTED or any(n != 1 for n in observed.values()) or failed:
+    if set(observed) != expected or any(n != 1 for n in observed.values()) or failed:
         raise ValueError(f"Wrong/duplicate/failed/skipped portable tests; observed={dict(observed)}, failed={failed}")
     return len(observed)
 

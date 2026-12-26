@@ -1,0 +1,38 @@
+{
+  "sourceTag": "2.8.2",
+  "sourceArchiveSha256": "c7816ce514221a8e8b2d9bf608e39515b331d88508f47daf43e74a53248d212d",
+  "sourcePatch": "docs/patches/rootencoder-2.8.2-redact-rtmp-logs.patch",
+  "sourcePatchSha256": "91f5c39191cdcdff9b18d0565b62b4771110c631505a7d41182d0a3e708aba48",
+  "sourceSpecSha256": "d1789f32d059de985e1d3742a2fdf8aadfe70c2397c03eaca2d5c7b9979e1bf8",
+  "license": "Apache-2.0",
+  "licenseSource": "licenses/RootEncoder-Apache-2.0.txt",
+  "qualifiedHead": "a83bb3599df760ac16018e15ca872d2497569eea",
+  "qualifiedCheckout": "83d7d869d917bda546a57956f05c68dddc6692ac",
+  "qualifiedRun": 51301236051,
+  "qualifiedArtifact": 17648098780,
+  "qualifiedArtifactSha256": "35ff5278a3e830c81423a6070bf63b140a290e9f0242c881ae1d06eb742e8c86",
+  "commonAarSha256": "14670710fa8f402adf584973037633458321286dfc48c64e5eb1ad4817b96b65",
+  "rtmpAarSha256": "9a91f1bccab08fd0cde1dc9435eabbc6f7c543300e28f42737d8b51827c3ee38",
+  "commonModuleSha256": "bee4dfd0c23f0ba8d6e40ebc5af37706e9c827b197a6eae2ac31885938dc1219",
+  "rtmpModuleSha256": "b53e5f171f333f407233e7097b93d7f412897eb0870c4cafa46e453a52b5248f",
+  "qualification": {
+    "api34": {
+      "h264Packets": 240,
+      "aacPackets": 375,
+      "fullDecode": true,
+      "validTls": "TLSv1.3",
+      "negativeTlsBothRejected": true,
+      "sentinelLogCount": 0
+    },
+    "api36": {
+      "h264Packets": 221,
+      "aacPackets": 375,
+      "fullDecode": true,
+      "validTls": "TLSv1.3",
+      "negativeTlsBothRejected": true,
+      "sentinelLogCount": 0
+    },
+    "physicalCameraQualified": false,
+    "publicProviderQualified": false
+  }
+}

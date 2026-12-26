@@ -7,6 +7,8 @@ def prepareNotices = tasks.register("prepareBundledNotices", Sync) {
   from(rootProject.file("licenses")) { into("legal/licenses") }
   from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
   from(rootProject.file("LICENSE")) { into("legal") }
+  from(rootProject.file("docs/RECIPIENT_NATIVE_REBUILD.md")) { into("legal") }
+  from(rootProject.file("docs/runtime-license-inventory.json")) { into("legal") }
 }
 
 // These defaults are disposable loopback fixtures, not provider credentials.
@@ -24,8 +26,8 @@ android {
     applicationId 'com.pocketroar.wired'
     minSdk 26
     targetSdk 36
-    versionCode 1
-    versionName '0.1.0-lab'
+    versionCode 2
+    versionName '0.1.0-internal'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
@@ -80,6 +82,17 @@ android {
 }
 dependencies {
   implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
+  // RootEncoder's WHIP module transitively brings these four crypto
+  // artifacts even though Wired's release RtmpStream does not use WHIP.
+  // Retain the SDK graph; require a matched, official current patch release.
+  constraints {
+    ['bcpkix','bcprov','bctls','bcutil'].each { module ->
+      implementation("org.bouncycastle:${module}-jdk15to18") {
+        version { strictly '1.87' }
+        because 'Matched upstream security release for CVE-2026-8763 and subsequent security/correctness fixes'
+      }
+    }
+  }
   implementation files('libs/UVCAndroid-sony-bulk-patched.aar')
   runtimeOnly 'androidx.core:core:1.13.1'
   runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
@@ -102,3 +115,6 @@ tasks.register('verifySonyUvc') {
   }
 }
 tasks.named('preBuild').configure { dependsOn('verifySonyUvc', prepareNotices) }
+
+// Exact resolved runtime attribution and original dependency notices.
+apply from: rootProject.file("gradle/runtime-notices.gradle")

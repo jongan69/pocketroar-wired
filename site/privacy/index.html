@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Privacy policy for PocketRoar Wired Android.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>PocketRoar Wired Privacy Policy</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 48rem; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.65; }
+    h1,h2 { line-height: 1.25; }
+    a { text-underline-offset: .2em; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>PocketRoar Wired Privacy Policy</h1>
+  <p>Effective December 23, 2026. Developer: Jon Gan. This policy covers the com.pocketroar.wired Android app distributed through Google Play and this privacy-policy page.</p>
+  <h2>What the app accesses and why</h2>
+  <ul>
+    <li><strong>Camera and microphone:</strong> The app requests Android camera and microphone permissions and permission to use the attached USB video camera. It uses the external camera to show a local preview and encode live video; the microphone supplies stream audio. Preview is not a live broadcast. You choose a destination and confirm Start broadcast before live audio and video are sent. Denial of permission prevents the relevant workflow. Stop ends the stream; the app does not automatically start a public broadcast.</li>
+    <li><strong>Destination and authentication:</strong> Your selected platform, server address and stream key are used to connect to your chosen ingest server. When you tap Save or deliberately start a broadcast, the app saves the address and key in encrypted, platform-specific local storage protected by Android Keystore. Platform choice is saved in app-private preferences. The server receives authentication details necessary to accept your stream and normal connection information such as your IP address.</li>
+    <li><strong>Stream information:</strong> The stream protocol transmits technical metadata such as resolution, frame rate, video/audio codec, audio sample rate and encoder identification to the receiving service. If you create a Kick metadata draft (title, category and tags), it remains local; the draft does not update Kick. Opening creator setup uses your external browser and the service's own account and privacy rules. The current app does not create a PocketRoar account or link a platform account using OAuth.</li>
+    <li><strong>Optional graphics:</strong> When you choose a graphic using Android's document picker, the app reads it for an overlay. It may appear in the video sent to your destination. The app does not need broad access to your media library.</li>
+    <li><strong>Device and diagnostic information:</strong> The app reads USB capability, connectivity, battery, charging, temperature status and stream counters to help you diagnose your session. The session summary is held in app memory, not automatically uploaded or saved by the app. Android and embedded media libraries can generate local diagnostic logs, especially when failures occur. Do not share raw logs, credentials or unrelated private information.</li>
+  </ul>
+  <h2>Where data goes</h2>
+  <p>Live media and the connection information necessary to transmit it go directly to the streaming server you choose, such as Kick or your authorized custom RTMPS receiver. The destination may make the footage public immediately and may process, record, store or distribute it under its own terms and privacy policy. Choose an appropriate destination, obtain permission to film other people, and never broadcast sensitive material unintentionally. The current Play app is designed to operate without a developer-hosted stream relay, analytics, advertising, or cloud destination synchronization. It uses embedded open-source encoding and USB camera libraries to perform media and connection functions. We do not sell personal data or use your media for targeted advertising.</p>
+  <p>Opening platform setup or this policy sends you to an external browser. The policy page is static and includes no analytics scripts, forms, trackers or embedded external content; its hosting provider GitHub Pages may process ordinary web request information. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> and the policies of the streaming services you select.</p>
+  <h2>Security and retention</h2>
+  <p>The Play app requires secure RTMPS for broadcasting and enables certificate hostname validation. This protects data in transit; it does not prevent the receiving service from accessing or retaining the stream. The app encrypts saved destinations on-device, disables Android app backup, masks the stream key field, and restricts ordinary screen capture. No security measure can guarantee confidentiality on a compromised or rooted device.</p>
+  <p>The app keeps saved destinations and local drafts until you remove them or clear app data/uninstall. Session diagnostics and selected graphic are held in memory. Use Forget to remove the saved destination for the selected platform, local draft controls to clear draft data, or Android app storage settings to clear all app data. These actions do not revoke a provider stream key, remove published footage, or delete third-party account data. Use your provider's own controls for those actions. If a key may have been disclosed, rotate it in the provider dashboard.</p>
+  <h2>Your choices and privacy requests</h2>
+  <p>You can deny or revoke camera and microphone access through Android settings, choose whether to broadcast and which destination to use, and remove locally saved information. To ask questions or request deletion of information you have sent directly to the developer (for example, support feedback), email <a href="mailto:jongprofile@gmail.com">jongprofile@gmail.com</a>. Support correspondence is used to respond to your request and retained only as reasonably necessary to resolve it or meet legal obligations. Do not send keys, passwords, media or unnecessary identifiers. The app has no PocketRoar account to delete; external platform accounts and their data are managed by their providers.</p>
+  <h2>Changes</h2>
+  <p>We will update this page and its effective date if the app's privacy practices change. Material new data collection or sharing must be disclosed before it is used.</p>
+</main>
+</body>
+</html>

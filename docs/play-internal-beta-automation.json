@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "package": "com.pocketroar.wired",
+  "enabled": false,
+  "track": "internal",
+  "productionEnabled": false,
+  "closedTestingEnabled": false,
+  "promotionEnabled": false,
+  "bootstrap": {
+    "initialInternalVersionCode": 2,
+    "initialInternalBundleSha256": "a7c59d4d79cb478324ace7f0bc63bd843ee9366cd3e67b0a4f05e4db4a1bbbcc",
+    "initialInternalReleaseReference": "Owner-only version 2 active in Play Console; exact source 2625a7630401ac85edbe9dc411f53ed32f007a77; build 51364565954; 2026-12-23",
+    "testingAccessConfigured": false,
+    "testingAccessReference": "",
+    "uploadCertificateSha256": "2fd716fc9406ce77a852fb253fc03b400a4a27913ad16269bfb2cd90cd1e5c8d"
+  },
+  "observationEnabled": false
+}

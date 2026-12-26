@@ -1,0 +1,49 @@
+name: Verify exact release dependency graph with private RTMPS
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-private-rtmps.yml'
+      - 'app/build.gradle'
+      - 'gradle/verification-metadata.xml'
+      - 'docs/runtime-license-inventory.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-rtmps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [wiredApi34,wiredApi36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with:
+          cache-read-only: true
+      - name: Local KVM and receiver
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Exact shipping dependencies, local private TLS and synthetic receiver
+        env:
+          LAB_DEVICE: ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/exact-app-copy"
+          git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/exact-app-copy"
+          cd "$RUNNER_TEMP/exact-app-copy"
+          ./gradlew --no-daemon --dependency-verification strict :app:assembleDebugAndroidTest
+          python3 "$GITHUB_WORKSPACE/tools/qualify_candidate_rtmps.py" --app "$PWD" --device "$LAB_DEVICE"
+      - name: Verify tracked sources unchanged, no media or binary distribution
+        if: always()
+        run: git diff --exit-code

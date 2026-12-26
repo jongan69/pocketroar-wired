@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private SurfaceView preview;
     private Button connect, go, stop, pickOverlay, checkUsb, creatorSetup, saveDestination, forgetDestination, quickLab;
     private Button kickDraft;
+    private Button reduceBitrate;
     private DestinationVault vault;
     private TextView platformNote;
     private Spinner overlay;
@@ -66,6 +67,8 @@ public final class MainActivity extends Activity {
     private CheckBox pattern, adaptive;
     private AdaptiveVideoBitrate controller;
     private AdaptiveFramePressure framePressure;
+    private NetworkPressureMonitor networkPressure;
+    private long queueStatsAt = -1;
     private int requestedFps;
     private int configuredBitrate, requestedBitrate;
     private long queueBytes;
@@ -240,6 +243,12 @@ public final class MainActivity extends Activity {
         adaptive.setMinimumHeight(dp(48));
         adaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(adaptive);
+        // Manual in-session lower target, independent of the private ABR lab.
+        reduceBitrate = button(getString(R.string.network_reduce_video_bitrate));
+        reduceBitrate.setId(R.id.reduce_video_bitrate);
+        reduceBitrate.setEnabled(false);
+        reduceBitrate.setOnClickListener(v -> lowerVideoBitrate());
+        addSpaced(options, reduceBitrate, 4);
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
         options.addView(section("GRAPHICS"));
         options.addView(overlay);
@@ -278,6 +287,23 @@ public final class MainActivity extends Activity {
                     + "\n\nKept in this Studio screen only. Nothing is uploaded or saved.")
             .setPositiveButton("Close", null)
             .show());
+
+        Button privacyPolicy = button(getString(R.string.privacy_policy_action));
+        privacyPolicy.setId(R.id.privacy_policy);
+        addSpaced(options, privacyPolicy, 4);
+        privacyPolicy.setOnClickListener(v -> {
+            if (engine != null) { put("Stop the current session before opening the privacy policy."); return; }
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url)))); }
+            catch (RuntimeException ignored) { put(getString(R.string.privacy_policy_open_failed)); }
+        });
+
+        Button openSourceNotices = button("Open-source notices");
+        openSourceNotices.setId(R.id.open_source_notices);
+        addSpaced(options,openSourceNotices,4);
+        openSourceNotices.setOnClickListener(v -> {
+            if (engine != null) { put("Stop the current session before opening notices."); return; }
+            LegalNotices.open(this);
+        });
 
         connect.setOnClickListener(v -> {
             pendingLabStart = false;
@@ -404,7 +430,7 @@ public final class MainActivity extends Activity {
             try (InputStream in = getContentResolver().openInputStream(uri)) { chosenImage = BitmapFactory.decodeStream(in,null,decode); }
             if (chosenImage == null) throw new IllegalArgumentException();
             overlay.setSelection(2);
-            put("Corner graphic ready. It stays on this phone.");
+            put(getString(R.string.graphic_ready_disclosure));
         } catch (Exception ignored) { put("Could not open that graphic. Choose an image up to 8192 pixels per side."); }
     }
 
@@ -445,7 +471,11 @@ public final class MainActivity extends Activity {
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
+                if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.AUDIO_DROPS)
+                    studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
+                else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.CONGESTED)
+                    studio.pill(monitorBadge,getString(R.string.network_badge_pressure),AMBER,AMBER_SHADE);
+                else if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
                 else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
             }
             case STOPPED -> studio.pill(monitorBadge, "STOPPED", SECONDARY, CONTROL);
@@ -481,6 +511,7 @@ public final class MainActivity extends Activity {
         pattern.setEnabled(idle);
         server.setEnabled(editable);
         key.setEnabled(editable);
+        updateReliefControl();
     }
 
     private void quickStartLab() {
@@ -578,7 +609,7 @@ public final class MainActivity extends Activity {
         final int g = generation;
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : "This sends live video and microphone audio to the selected platform. Your channel may go public immediately.")
+            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
@@ -594,7 +625,9 @@ public final class MainActivity extends Activity {
         state = State.CONNECTING;
         everSent = false;
         reportedBitrate = 0;
-        queueBytes = 0;
+        queueBytes = -1;
+        queueStatsAt = -1;
+        networkPressure = new NetworkPressureMonitor();
         requestedBitrate = configuredBitrate;
         requestedFps = StreamPolicy.FPS;
         sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
@@ -641,9 +674,11 @@ public final class MainActivity extends Activity {
                 });
             }
             @Override public void onStreamingStats(StreamingStatsReport report) {
+                final long sampleAt = android.os.SystemClock.elapsedRealtime();
                 ui.post(() -> {
-                    if (g != generation || state != State.PUBLISHING || engine == null) return;
+                    if (g != generation || state != State.PUBLISHING || engine == null || sampleAt < queueStatsAt) return;
                     queueBytes = report.getQueueBytesOut();
+                    queueStatsAt = sampleAt;
                     if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
                     if (controller == null) return;
                     int next = controller.update(report);
@@ -685,9 +720,17 @@ public final class MainActivity extends Activity {
         var client = engine.getStreamClient();
         long sent = client.getSentVideoFrames();
         long dropped = client.getDroppedVideoFrames();
+        long droppedAudio = client.getDroppedAudioFrames();
         if (sessionDiagnostics != null) sessionDiagnostics.packets(sent, client.getSentAudioFrames(),
-            dropped, client.getDroppedAudioFrames());
+            dropped, droppedAudio);
         long now = android.os.SystemClock.elapsedRealtime();
+        if (networkPressure != null) {
+            var previous = networkPressure.status();
+            var current = networkPressure.observe(now,queueStatsAt,queueBytes,requestedBitrate,dropped,droppedAudio);
+            if (sessionDiagnostics != null) sessionDiagnostics.networkPressure(current);
+            if (previous != current) renderMonitorBadge();
+        }
+        updateReliefControl();
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
         if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
         if (sent > 0 && !everSent) {
@@ -697,9 +740,51 @@ public final class MainActivity extends Activity {
         }
         stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
             + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
-            + " kb/s  ·  Queue: " + (queueBytes / 1024) + " KiB  ·  FPS cap: " + requestedFps);
+            + " kb/s  ·  Queue: " + (queueBytes < 0 || networkPressure == null || networkPressure.estimatedQueueMs() < 0
+                ? "—" : queueBytes / 1024 + " KiB") + "  ·  FPS cap: " + requestedFps
+            + "  ·  " + getString(pressureText()));
         stats.setContentDescription(stats.getText());
         ui.postDelayed(() -> readMetrics(g),1000);
+    }
+    private int pressureText() {
+        if (networkPressure == null) return R.string.network_status_unknown;
+        return switch (networkPressure.status()) {
+            case UNKNOWN -> R.string.network_status_unknown;
+            case CLEAR -> R.string.network_status_clear;
+            case CONGESTED -> R.string.network_status_pressure;
+            case AUDIO_DROPS -> R.string.network_status_audio_drops;
+        };
+    }
+    private int reliefTarget() {
+        // The private adaptive experiment owns its own bitrate and frame
+        // pressure changes. Never race it with a manual lower-target request.
+        if (state != State.PUBLISHING || engine == null || controller != null || networkPressure == null) return 0;
+        return networkPressure.lowerTarget(android.os.SystemClock.elapsedRealtime(),requestedBitrate);
+    }
+    private void updateReliefControl() {
+        if (reduceBitrate == null) return;
+        int target = reliefTarget();
+        if (reduceBitrate.isEnabled() != (target > 0)) reduceBitrate.setEnabled(target > 0);
+        String label = target > 0 ? getString(R.string.network_reduce_to,target / 1000)
+            : getString(R.string.network_reduce_video_bitrate);
+        if (!label.contentEquals(reduceBitrate.getText())) reduceBitrate.setText(label);
+    }
+    private void lowerVideoBitrate() {
+        int target = reliefTarget();
+        if (target <= 0 || networkPressure == null || engine == null) return;
+        try {
+            // RootEncoder's request has no positive hardware acknowledgment.
+            // No reconnect, audio modification or encoded packet deletion.
+            engine.setVideoBitrateOnFly(target);
+            requestedBitrate = target;
+            networkPressure.requested(android.os.SystemClock.elapsedRealtime());
+            if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate,requestedFps);
+            put(getString(R.string.network_lower_requested,target / 1000));
+        } catch (RuntimeException ignored) {
+            networkPressure.codecUnavailable();
+            put(getString(R.string.network_lower_failed));
+        }
+        updateReliefControl();
     }
     private void reset(String message) {
         ++generation; // Late callbacks cannot revive a previous stream.
@@ -708,6 +793,8 @@ public final class MainActivity extends Activity {
         engine = null;
         controller = null;
         framePressure = null;
+        networkPressure = null;
+        queueStatsAt = -1;
         state = State.STOPPED;
         activeSynthetic = false;
         pendingLabStart = false;

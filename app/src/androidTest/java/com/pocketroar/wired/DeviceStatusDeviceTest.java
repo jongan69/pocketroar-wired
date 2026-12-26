@@ -2,6 +2,10 @@ package com.pocketroar.wired;
 
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.app.Activity;
+import android.os.PatternMatcher;
+import android.widget.Button;
 import android.graphics.SurfaceTexture;
 import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
@@ -20,7 +24,7 @@ import static org.junit.Assert.assertTrue;
 /** Entry-point smoke: no camera, credentials, network requests or publish actions. */
 @PortableMediaLab
 public final class DeviceStatusDeviceTest {
-    @Test public void launchDisplaysAccessibleDeviceStatusBeforeConnecting() {
+    @Test public void launchDisplaysAccessibleDeviceStatusBeforeConnecting() throws Exception {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -34,10 +38,50 @@ public final class DeviceStatusDeviceTest {
                 assertEquals(2, status.getMinLines());
                 assertEquals(2, status.getMaxLines());
             });
+            verifyPrivacyLinkWithoutNetwork(inst, activity);
+            String graphic=activity.getString(R.string.graphic_ready_disclosure);
+            String consent=activity.getString(R.string.broadcast_privacy_confirmation);
+            assertTrue(graphic.contains("outgoing video"));
+            for (String term : new String[]{"live video","microphone audio","selected graphic","stream key","chosen destination","public","retain"}) {
+                assertTrue(consent.contains(term));
+            }
+            inst.runOnMainSync(() -> assertTrue(activity.findViewById(R.id.open_source_notices).isEnabled()));
+            String index=LegalNotices.read(inst.getTargetContext().getAssets(),"legal/runtime/index.json");
+            assertTrue(index.contains("org.slf4j:slf4j-api:2.0.18"));
+            assertTrue(index.contains("org.bouncycastle:bcprov-jdk15to18:1.87"));
+            for (String module : new String[]{"bcpkix","bcprov","bctls","bcutil"}) {
+                assertTrue(index.contains("org.bouncycastle:"+module+"-jdk15to18:1.87"));
+                assertTrue(!index.contains("org.bouncycastle:"+module+"-jdk15to18:1.84"));
+            }
+            assertTrue(LegalNotices.read(inst.getTargetContext().getAssets(),"legal/licenses/LOCAL-SOURCE-AND-RELINK.txt").contains("b789e93cb6cbcd4a0e5528e82da58c964de567a1"));
         } finally {
             inst.runOnMainSync(activity::finish);
         }
         verifyStoppedUsbScansCannotRevive(inst);
+        RootEncoderLoggingDeviceProbe.requireNoLeaks();
+    }
+
+    // Intercept the actual app's external intent before any browser or network
+    // action. The portable qualification must stay fully local.
+    private static void verifyPrivacyLinkWithoutNetwork(Instrumentation inst, MainActivity activity) {
+        IntentFilter filter = new IntentFilter(Intent.ACTION_VIEW);
+        filter.addDataScheme("https");
+        filter.addDataAuthority("pages.jongan.com", null);
+        filter.addDataPath("/pocketroar-wired/", PatternMatcher.PATTERN_LITERAL);
+        Instrumentation.ActivityMonitor monitor = inst.addMonitor(filter,
+            new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+        try {
+            inst.runOnMainSync(() -> {
+                Button privacyPolicy = activity.findViewById(R.id.privacy_policy);
+                assertTrue(privacyPolicy.isEnabled());
+                assertEquals("Privacy policy", privacyPolicy.getText().toString());
+                assertTrue(privacyPolicy.performClick());
+            });
+            inst.waitForIdleSync();
+            assertEquals(1, monitor.getHits());
+        } finally {
+            inst.removeMonitor(monitor);
+        }
     }
 
     // Actual production UsbCameraSource start/stop, not a mocked helper. This portable

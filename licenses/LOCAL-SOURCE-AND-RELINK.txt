@@ -1,0 +1,25 @@
+POCKETROAR WIRED - native corresponding source and recipient replacement
+
+Original PocketRoar Wired application source: https://github.com/jongan69/pocketroar-wired
+Exact modified UVCAndroid corresponding source, upstream notices and build scripts:
+https://github.com/jongan69/expo-sony-camera/tree/b789e93cb6cbcd4a0e5528e82da58c964de567a1
+Downloadable source archive of that exact revision:
+https://github.com/jongan69/expo-sony-camera/archive/b789e93cb6cbcd4a0e5528e82da58c964de567a1.tar.gz
+Matching shipped AAR SHA-256:
+4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9
+
+The LGPL-2.1-or-later libusb component is compiled as a separate, dynamically linked
+shared object. Its full corresponding modified source, compilation and linking
+scripts and license text are included at the exact public source revision above.
+The app's source and rebuild procedure are publicly available. See the bundled
+RECIPIENT_NATIVE_REBUILD.md or the repository document of the same name:
+https://github.com/jongan69/pocketroar-wired/blob/main/docs/RECIPIENT_NATIVE_REBUILD.md
+It demonstrates rebuilding modified libusb from source, combining with the
+unchanged native wrapper/APK and running under the recipient's own local signing
+identity. No publisher private key is needed for a recipient's own rebuilt app.
+Recipients' rights under the respective licenses are not restricted.
+The full LGPL 2.1 license is bundled at licenses/libusb-LGPL-2.1.txt.
+
+If you cannot obtain the corresponding source through these links or require
+a copy, contact the app publisher: jongprofile@gmail.com. Source distribution
+and availability must be maintained with any future binary distribution.

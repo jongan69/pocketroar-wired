@@ -1,0 +1,72 @@
+--- a/rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManagerImp.kt
++++ b/rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManagerImp.kt
+@@ -74 +74 @@
+-    Log.i(TAG, "send $connect")
++    Log.i(TAG, "send connect")
+@@ -86 +86 @@
+-    Log.i(TAG, "send $releaseStream")
++    Log.i(TAG, "send releaseStream")
+@@ -96 +96 @@
+-    Log.i(TAG, "send $fcPublish")
++    Log.i(TAG, "send FCPublish")
+@@ -105 +105 @@
+-    Log.i(TAG, "send $createStream")
++    Log.i(TAG, "send createStream")
+@@ -149 +149 @@
+-    Log.i(TAG, "send $metadata")
++    Log.i(TAG, "send metadata")
+@@ -163 +163 @@
+-    Log.i(TAG, "send $publish")
++    Log.i(TAG, "send publish")
+@@ -174 +174 @@
+-    Log.i(TAG, "send $closeStream")
++    Log.i(TAG, "send closeStream")
+--- a/rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManager.kt
++++ b/rtmp/src/main/java/com/pedro/rtmp/rtmp/CommandsManager.kt
+@@ -140 +140 @@
+-    Log.i(TAG, "read $message")
++    Log.i(TAG, "read message type: ${message.getType()}")
+--- a/rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpClient.kt
++++ b/rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpClient.kt
+@@ -317 +317 @@
+-          Log.e(TAG, "connection error", error)
++          Log.e(TAG, "connection error")
+@@ -450 +450 @@
+-                  Log.e(TAG, "error parsing _result createStream", e)
++                  Log.e(TAG, "error parsing _result createStream")
+@@ -504 +504 @@
+-                  Log.e(TAG, "$commandName failed: $description")
++                  Log.e(TAG, "RTMP auxiliary command refused")
+@@ -513 +513 @@
+-              Log.e(TAG, "error parsing _error command", e)
++              Log.e(TAG, "error parsing _error command")
+@@ -535 +535 @@
+-                  Log.i(TAG, message)
++                  Log.i(TAG, "unrecognized RTMP status response")
+@@ -540 +540 @@
+-              Log.e(TAG, "error parsing onStatus command", e)
++              Log.e(TAG, "error parsing onStatus command")
+@@ -545 +545 @@
+-            Log.i(TAG, message)
++            Log.i(TAG, "unrecognized RTMP command response")
+--- a/rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpSender.kt
++++ b/rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpSender.kt
+@@ -112 +112 @@
+-        Log.e(TAG, "send error: ", error)
++        Log.e(TAG, "send error")
+--- a/rtmp/src/main/java/com/pedro/rtmp/utils/socket/TcpTunneledSocket.kt
++++ b/rtmp/src/main/java/com/pedro/rtmp/utils/socket/TcpTunneledSocket.kt
+@@ -118 +118 @@
+-    Log.i(TAG, "open: $url")
++    Log.i(TAG, "open tunneled socket")
+@@ -157 +157 @@
+-        Log.e(TAG, "Connection failed: ${e.message}")
++        Log.e(TAG, "Connection failed")
+@@ -172 +172 @@
+-          Log.e(TAG, "Close request failed: ${e.message}")
++          Log.e(TAG, "Close request failed")
+--- a/common/src/main/java/com/pedro/common/base/BaseSender.kt
++++ b/common/src/main/java/com/pedro/common/base/BaseSender.kt
+@@ -115 +115 @@
+-                        Log.e(TAG, "bitrate/stats reporting failed", e)
++                        Log.e(TAG, "bitrate/stats reporting failed")
