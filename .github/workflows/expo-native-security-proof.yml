@@ -1,0 +1,81 @@
+name: Qualify Expo SDK57 native test security
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/expo-native-security-proof.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: jongan69/expo-sony-camera
+          ref: 8a4ec883fe402cbbad5a5b8440fcb6de0c229390
+          persist-credentials: false
+      - name: Confirm exact public source candidate
+        run: test "$(git rev-parse HEAD)" = "8a4ec883fe402cbbad5a5b8440fcb6de0c229390"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Regenerate only the public package locks
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          (cd example && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+      - name: Emit deterministic public lock delta and exact hashes
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const cp = require('node:child_process');
+          for (const p of ['package-lock.json','example/package-lock.json']) {
+            const before = JSON.parse(cp.execFileSync('git',['show','HEAD:'+p],{encoding:'utf8'}));
+            const bytes = fs.readFileSync(p);
+            const after = JSON.parse(bytes);
+            const meta = {...after}; delete meta.packages;
+            console.log('LOCK_META|'+p+'|'+JSON.stringify(meta));
+            const keys = Object.keys(after.packages);
+            for (let i=0;i<keys.length;i+=40) console.log('LOCK_KEYS|'+p+'|'+JSON.stringify(keys.slice(i,i+40)));
+            for (const key of new Set([...Object.keys(before.packages),...keys])) {
+              if (JSON.stringify(before.packages[key]) !== JSON.stringify(after.packages[key]))
+                console.log('LOCK_DELTA|'+p+'|'+JSON.stringify([key,after.packages[key]||null]));
+            }
+            console.log('LOCK_SHA|'+p+'|'+crypto.createHash('sha256').update(bytes).digest('hex')+'|'+bytes.length);
+          }
+          NODE
+      - run: npm ci
+      - run: npm run sync-version:check
+      - run: npm run build
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm pack --dry-run
+      - run: npm ci
+        working-directory: example
+      - run: npm run typecheck
+        working-directory: example
+      - run: npm run test:fingerprint
+      - name: Audit both actual resolved dependency trees
+        run: |
+          for folder in . example; do
+            (cd "$folder" && npm audit --json > /tmp/expo-security-audit.json) || true
+            node - "$folder" <<'NODE'
+          const report = require('/tmp/expo-security-audit.json');
+          const m = report.metadata?.vulnerabilities;
+          if (!m) throw Error('audit receipt missing');
+          console.log('AUDIT|'+process.argv[2]+'|'+JSON.stringify(m));
+          if (m.high || m.critical) throw Error('high/critical findings remain');
+          for (const [name,v] of Object.entries(report.vulnerabilities||{}))
+            console.log('RESIDUAL|'+process.argv[2]+'|'+name+'|'+v.severity);
+          NODE
+          done
+      - name: Run existing Android Kotlin unit-test gate, no device or APK install
+        run: ./gradlew --no-daemon :expo-sony-camera:testDebugUnitTest
+        working-directory: example/android
