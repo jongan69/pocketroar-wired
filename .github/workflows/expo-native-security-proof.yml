@@ -13,10 +13,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: jongan69/expo-sony-camera
-          ref: 8a4ec883fe402cbbad5a5b8440fcb6de0c229390
+          ref: 17fd9a63917ebdd3fa09afaab56297ba30ce2314
           persist-credentials: false
       - name: Confirm exact public source candidate
-        run: test "$(git rev-parse HEAD)" = "8a4ec883fe402cbbad5a5b8440fcb6de0c229390"
+        run: test "$(git rev-parse HEAD)" = "17fd9a63917ebdd3fa09afaab56297ba30ce2314"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -25,31 +25,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Regenerate only the public package locks
+      - name: Verify exact previously qualified lockfile hashes
         run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          (cd example && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
-      - name: Emit deterministic public lock delta and exact hashes
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const crypto = require('node:crypto');
-          const cp = require('node:child_process');
-          for (const p of ['package-lock.json','example/package-lock.json']) {
-            const before = JSON.parse(cp.execFileSync('git',['show','HEAD:'+p],{encoding:'utf8'}));
-            const bytes = fs.readFileSync(p);
-            const after = JSON.parse(bytes);
-            const meta = {...after}; delete meta.packages;
-            console.log('LOCK_META|'+p+'|'+JSON.stringify(meta));
-            const keys = Object.keys(after.packages);
-            for (let i=0;i<keys.length;i+=40) console.log('LOCK_KEYS|'+p+'|'+JSON.stringify(keys.slice(i,i+40)));
-            for (const key of new Set([...Object.keys(before.packages),...keys])) {
-              if (JSON.stringify(before.packages[key]) !== JSON.stringify(after.packages[key]))
-                console.log('LOCK_DELTA|'+p+'|'+JSON.stringify([key,after.packages[key]||null]));
-            }
-            console.log('LOCK_SHA|'+p+'|'+crypto.createHash('sha256').update(bytes).digest('hex')+'|'+bytes.length);
-          }
-          NODE
+          printf '%s  %s\n' 'ac2c5b96dbc5598bb5e8c362e0def2f59cf28943e2cdda3b0ee272810a976fb7' 'package-lock.json' 'fd729ce45bd034c0571b87d84bc7c89344511fc105ed6d0e73bbc3a703c650af' 'example/package-lock.json' | sha256sum -c -
       - run: npm ci
       - run: npm run sync-version:check
       - run: npm run build
