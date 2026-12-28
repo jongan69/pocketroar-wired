@@ -9,6 +9,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import android.net.Uri;
 import java.io.InputStream;
 import android.content.pm.PackageManager;
@@ -71,6 +78,9 @@ public final class MainActivity extends Activity {
     private StableCameraCompositor cameraBridge;
     private CameraRecovery cameraRecovery;
     private MicrophoneSource recoveryMic;
+    private RecoveryMicrophoneRoute recoveryMicRoute;
+    private AudioManager recoveryAudioManager;
+    private AudioDeviceCallback recoveryAudioCallback;
     private AdaptiveVideoBitrate controller;
     private AdaptiveFramePressure framePressure;
     private NetworkPressureMonitor networkPressure;
@@ -651,8 +661,9 @@ public final class MainActivity extends Activity {
                     ? "This phone camera could not accept a supported landscape mode or the microphone settings. Try another source."
                     : "This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
             }
-            if (recover && !preferBuiltInMicrophone(audio)) {
-                reset("Phone microphone preference was unavailable. Connect without experimental camera recovery to use the normal audio path."); return;
+            if (recover) {
+                startRecoveryMicrophoneRouting(g);
+                refreshRecoveryMicrophone(false);
             }
             state = State.PREVIEW;
             put(synthetic ? "Starting private lab pattern…" : selectedSource.phone()
@@ -683,15 +694,92 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean preferBuiltInMicrophone(MicrophoneSource audio) {
-        try {
-            android.media.AudioManager manager = getSystemService(android.media.AudioManager.class);
-            if (manager == null) return false;
-            for (android.media.AudioDeviceInfo device : manager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)) {
-                if (device.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC && audio.setPreferredDevice(device)) return true;
+    private void startRecoveryMicrophoneRouting(int g) {
+        recoveryMicRoute = new RecoveryMicrophoneRoute();
+        recoveryAudioManager = getSystemService(AudioManager.class);
+        if (recoveryAudioManager == null) return;
+        recoveryAudioCallback = new AudioDeviceCallback() {
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { changed(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { changed(); }
+            private void changed() {
+                if (generation == g && recoveryAudioCallback == this) refreshRecoveryMicrophone(true);
             }
-        } catch (RuntimeException ignored) { }
-        return false;
+        };
+        try { recoveryAudioManager.registerAudioDeviceCallback(recoveryAudioCallback, ui); }
+        catch (RuntimeException ignored) { recoveryAudioCallback = null; } // Existing recovery poll is the fallback.
+    }
+
+    private static boolean usbAudioInput(int type) {
+        return type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET
+            || type == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+    }
+
+    private boolean applyRecoveryMicrophone(RecoveryMicrophoneRoute.Input input,
+                                             Map<Integer, AudioDeviceInfo> actual) {
+        if (recoveryMic == null) return false;
+        try {
+            AudioDeviceInfo device = actual.get(input.id());
+            if (input.kind() != RecoveryMicrophoneRoute.Kind.DEFAULT && device == null) return false;
+            return recoveryMic.setPreferredDevice(device);
+        } catch (RuntimeException ignored) { return false; }
+    }
+
+    /** Route the existing AudioRecord, not the encoder/stream. USB enumeration may lag video. */
+    private void refreshRecoveryMicrophone(boolean force) {
+        RecoveryMicrophoneRoute route = recoveryMicRoute;
+        if (route == null || recoveryMic == null || recoveryAudioManager == null) return;
+        try {
+            List<RecoveryMicrophoneRoute.Input> inputs = new ArrayList<>();
+            Map<Integer, AudioDeviceInfo> actual = new HashMap<>();
+            for (AudioDeviceInfo device : recoveryAudioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                if (!device.isSource()) continue;
+                RecoveryMicrophoneRoute.Kind kind = usbAudioInput(device.getType())
+                    ? RecoveryMicrophoneRoute.Kind.USB
+                    : device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC ? RecoveryMicrophoneRoute.Kind.PHONE : null;
+                if (kind == null) continue;
+                actual.put(device.getId(), device);
+                inputs.add(new RecoveryMicrophoneRoute.Input(device.getId(), kind));
+            }
+            boolean cameraPresent = cameraRecovery != null && cameraRecovery.ready()
+                && cameraBridge != null && cameraBridge.cameraAvailable();
+            long now = android.os.SystemClock.elapsedRealtime();
+            RecoveryMicrophoneRoute.Input before = route.accepted();
+            RecoveryMicrophoneRoute.Input target = route.next(inputs, cameraPresent, now, force);
+            if (target == null) return;
+            boolean accepted = applyRecoveryMicrophone(target, actual);
+            route.applied(target, accepted, now);
+            if (!accepted) {
+                // If USB routing is temporarily refused, continue with the internal mic
+                // and retry the USB preference on the existing poll/device callbacks.
+                RecoveryMicrophoneRoute.Input fallback = route.fallback(inputs);
+                boolean fallbackAccepted = !fallback.equals(target) && applyRecoveryMicrophone(fallback, actual);
+                if (fallbackAccepted) route.fallbackApplied(fallback, true);
+                else if (!target.equals(RecoveryMicrophoneRoute.DEFAULT)
+                    && applyRecoveryMicrophone(RecoveryMicrophoneRoute.DEFAULT, actual))
+                    route.fallbackApplied(RecoveryMicrophoneRoute.DEFAULT, true);
+            }
+            if (!java.util.Objects.equals(before, route.accepted())) {
+                android.util.Log.i("PocketRoarMic", "Recovery microphone preference: " + recoveryMicrophoneDescription());
+                if (state == State.PUBLISHING) put("Microphone: " + recoveryMicrophoneDescription() + ".");
+            }
+        } catch (RuntimeException ignored) { /* A temporary routing query must not interrupt the stream. */ }
+    }
+
+    private String recoveryMicrophoneDescription() {
+        if (recoveryMic != null && recoveryMic.isMuted()) return "muted";
+        RecoveryMicrophoneRoute.Input input = recoveryMicRoute == null ? null : recoveryMicRoute.accepted();
+        if (input == null || input.kind() == RecoveryMicrophoneRoute.Kind.DEFAULT) return "Android default routing";
+        return input.kind() == RecoveryMicrophoneRoute.Kind.USB ? "USB camera input preferred" : "phone input preferred";
+    }
+
+    private void stopRecoveryMicrophoneRouting() {
+        if (recoveryAudioManager != null && recoveryAudioCallback != null) {
+            try { recoveryAudioManager.unregisterAudioDeviceCallback(recoveryAudioCallback); }
+            catch (RuntimeException ignored) { }
+        }
+        recoveryAudioCallback = null;
+        recoveryAudioManager = null;
+        recoveryMicRoute = null;
     }
 
     private void toggleRecoveryMicrophone() {
@@ -702,7 +790,7 @@ public final class MainActivity extends Activity {
                 if (missingPermission()) { put("Microphone permission is required to resume audio."); return; }
                 audio.unMute();
             } else audio.mute();
-            put(audio.isMuted() ? "Microphone muted." : "Microphone resumed (phone input preferred).");
+            put(audio.isMuted() ? "Microphone muted." : "Microphone resumed (" + recoveryMicrophoneDescription() + ").");
             controls();
         } catch (RuntimeException ignored) { put("Could not change microphone state. Stop to end the stream."); }
     }
@@ -716,11 +804,12 @@ public final class MainActivity extends Activity {
                 if (!cameraRecovery.presented(identity, now)) {
                     reset("Camera recovery expired or attachment changed. Stream stopped safely."); return;
                 }
+                refreshRecoveryMicrophone(true);
                 if (state == State.PREVIEW) {
                     ready(g, CameraProfile.forVendor(identity.vendor()).label() + " camera preview ready (stable recovery output).");
                 } else if (state == State.PUBLISHING) {
                     recoveryKeyframe();
-                    put("USB camera restored on the same stream. Microphone state unchanged.");
+                    put("USB camera restored on the same stream; microphone " + recoveryMicrophoneDescription() + ".");
                     controls();
                 }
             }
@@ -732,9 +821,9 @@ public final class MainActivity extends Activity {
                 if (!cameraRecovery.cameraLost(true, android.os.SystemClock.elapsedRealtime())) {
                     reset("Camera recovery timed out. Broadcast stopped."); return;
                 }
+                refreshRecoveryMicrophone(true);
                 recoveryKeyframe();
-                put("Camera disconnected. Sending reconnecting slate; microphone " +
-                    (recoveryMic != null && recoveryMic.isMuted() ? "muted." : "continues (phone input preferred)."));
+                put("Camera disconnected. Sending reconnecting slate; microphone " + recoveryMicrophoneDescription() + ".");
                 controls();
             }
             @Override public void candidateRetired() {
@@ -766,6 +855,7 @@ public final class MainActivity extends Activity {
                 catch (RuntimeException ignored) { reset("Could not stage a camera safely. Stream stopped."); return; }
             }
         }
+        refreshRecoveryMicrophone(false);
         ui.postDelayed(() -> pollCameraRecovery(g), CameraRecovery.POLL_MS);
     }
 
@@ -799,7 +889,7 @@ public final class MainActivity extends Activity {
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
-                + (cameraRecovery == null ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. Phone microphone is preferred, but Android controls the actual input route."))
+                + (cameraRecovery == null ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != generation || state != State.READY || mode() != m
@@ -846,6 +936,7 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (g != generation || state != State.CONNECTING) return;
                     state = State.PUBLISHING;
+                    refreshRecoveryMicrophone(true);
                     // The encoder may have started before RTMP publish acceptance. Ask for
                     // a fresh IDR now instead of waiting for the next two-second GOP.
                     try { engine.requestKeyframe(); } catch (RuntimeException ignored) {
@@ -988,6 +1079,7 @@ public final class MainActivity extends Activity {
         if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
         RtmpStream old = engine;
         engine = null;
+        stopRecoveryMicrophoneRouting();
         if (cameraRecovery != null) cameraRecovery.close();
         cameraRecovery = null;
         cameraBridge = null;
