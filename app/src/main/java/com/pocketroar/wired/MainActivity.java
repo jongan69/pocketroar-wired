@@ -45,14 +45,14 @@ import static com.pocketroar.wired.StudioColors.*;
 public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean labAvailable;
-    private TextView headline, stats, deviceStatus, monitorBadge;
+    private TextView headline, stats, deviceStatus, monitorBadge, settingsStatus;
     private StudioUi studio;
     private LinearLayout workspace, monitor, monitorBody;
     private FrameLayout previewFrame;
     private ScrollView settings;
     private KickChatDock chat;
     private Button chatToggle, setupToggle;
-    private boolean showChat, showSetup = true, workspaceResumed;
+    private boolean showChat, showSetup, workspaceResumed;
     private DeviceStatusReader deviceStatusReader;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
@@ -74,7 +74,7 @@ public final class MainActivity extends Activity {
     private EditText server, key;
     private Spinner destination, quality, sourcePicker, outputOrientation;
     private StreamSourceChoice pendingSourceChoice;
-    private CheckBox pattern, adaptive, keepCameraRecovery;
+    private CheckBox pattern, adaptive, labAdaptive, keepCameraRecovery, phoneFallback;
     private Button recoveryMicButton;
     private boolean pendingStart,pendingLabStart;
     private StreamSession.View sessionView=StreamSession.View.idle();
@@ -141,11 +141,11 @@ public final class MainActivity extends Activity {
             getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean("showKickChat",showChat).apply();
             configureWorkspace();
         });
-        setupToggle = studio.button("Hide setup", StudioUi.Action.SECONDARY);
+        setupToggle = studio.button("Settings", StudioUi.Action.SECONDARY);
         setupToggle.setId(R.id.show_setup);
         setupToggle.setOnClickListener(v -> {
-            if (sessionView.active()) return;
-            showSetup = !showSetup;
+            if (!StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart)) return;
+            showSetup = true;
             configureWorkspace();
         });
         addAction(toolbar,chatToggle,1,0);
@@ -212,9 +212,24 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams settingsSlot = new LinearLayout.LayoutParams(0, -1, 2);
         settingsSlot.setMarginStart(dp(12));
         root.addView(settings, settingsSlot);
-        TextView setup = studio.text("Setup", 17, TEXT);
+        LinearLayout settingsHeader = new LinearLayout(this);
+        settingsHeader.setGravity(Gravity.CENTER_VERTICAL);
+        Button settingsBack = studio.button("Back to home", StudioUi.Action.SECONDARY);
+        settingsBack.setContentDescription("Return to the stream home screen");
+        settingsBack.setOnClickListener(v -> closeSettings());
+        settingsHeader.addView(settingsBack,new LinearLayout.LayoutParams(-2,dp(48)));
+        TextView setup = studio.text("Settings", 22, TEXT);
         studio.heading(setup);
-        options.addView(setup);
+        LinearLayout.LayoutParams headingSlot = new LinearLayout.LayoutParams(0,-2,1);
+        headingSlot.setMarginStart(dp(12));
+        settingsHeader.addView(setup,headingSlot);
+        options.addView(settingsHeader);
+        TextView setupHelp = studio.text("Choose your destination, camera and stream preferences before connecting. Credentials stay on this phone.", 13, SECONDARY);
+        addSpaced(options,setupHelp,10);
+        settingsStatus = studio.text("", 13, TEXT);
+        settingsStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        addSpaced(options,settingsStatus,6);
+        StreamSafetyPreferences safety = StreamSafetyPreferences.read(getSharedPreferences("wired-ui",MODE_PRIVATE).getAll());
         destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
             new String[]{"Kick","Custom RTMPS"});
         String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
@@ -254,7 +269,6 @@ public final class MainActivity extends Activity {
         addSpaced(options, credentialsRow, 6);
         quickLab = button("Connect & start private test");
         quickLab.setVisibility(View.GONE);
-        addSpaced(options, quickLab, 6);
         quickLab.setOnClickListener(v -> quickStartLab());
         saveDestination.setOnClickListener(v -> {
             if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
@@ -295,12 +309,29 @@ public final class MainActivity extends Activity {
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
         adaptive = new CheckBox(this);
-        adaptive.setText("Adaptive bitrate (private lab experiment)");
+        adaptive.setText("Adaptive video bitrate (pending live integration)");
         adaptive.setTextSize(13);
         adaptive.setTextColor(TEXT);
         adaptive.setMinimumHeight(dp(48));
-        adaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        adaptive.setChecked(safety.adaptiveBitrate());
+        adaptive.setEnabled(false); // Enabled only with the separately reviewed live controller.
+        adaptive.setOnCheckedChangeListener((v, checked) -> {
+            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
+        });
         options.addView(adaptive);
+        addSpaced(options,studio.text("Normal-session preference. This isolated build still uses manual bitrate reduction until the live controller is integrated.",12,SECONDARY),5);
+        labAdaptive = new CheckBox(this);
+        labAdaptive.setText("Adaptive bitrate and cadence (private lab experiment)");
+        labAdaptive.setTextSize(13);
+        labAdaptive.setTextColor(TEXT);
+        labAdaptive.setMinimumHeight(dp(48));
+        labAdaptive.setChecked(safety.labAdaptive());
+        labAdaptive.setOnCheckedChangeListener((v, checked) -> {
+            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.LAB_ADAPTIVE,checked).apply();
+        });
+        labAdaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(labAdaptive);
+        if (labAvailable) addSpaced(options,studio.text("Private lab only. Cadence changes are never applied to normal broadcasts by this option.",12,SECONDARY),5);
         // Manual in-session lower target, independent of the private ABR lab.
         reduceBitrate = button(getString(R.string.network_reduce_video_bitrate));
         reduceBitrate.setId(R.id.reduce_video_bitrate);
@@ -329,8 +360,22 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setTextSize(13);
         keepCameraRecovery.setTextColor(TEXT);
         keepCameraRecovery.setMinimumHeight(dp(48));
+        keepCameraRecovery.setChecked(safety.keepAlive());
+        keepCameraRecovery.setOnCheckedChangeListener((v, checked) -> {
+            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.KEEP_ALIVE,checked).apply();
+        });
         keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(keepCameraRecovery);
+        if (labAvailable) addSpaced(options,studio.text("Supported engineering USB sessions retain the current broadcast on a reconnecting slate. Stop ends the session immediately.",12,SECONDARY),5);
+        phoneFallback = new CheckBox(this);
+        phoneFallback.setText("Automatic phone-camera fallback (not available yet)");
+        phoneFallback.setTextSize(13);
+        phoneFallback.setTextColor(TEXT);
+        phoneFallback.setMinimumHeight(dp(48));
+        phoneFallback.setChecked(false);
+        phoneFallback.setEnabled(false);
+        options.addView(phoneFallback);
+        addSpaced(options,studio.text("Off. The reconnecting slate remains the default; phone-camera activation requires explicit consent and a verified session.",12,SECONDARY),5);
         recoveryMicButton = button("Mute microphone");
         recoveryMicButton.setVisibility(View.INVISIBLE);
         recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
@@ -344,6 +389,7 @@ public final class MainActivity extends Activity {
         addAction(row, go, 1, 7);
         addAction(row, stop, .83f, 7);
         addSpaced(monitor, row, 6);
+        addSpaced(monitor,quickLab,4);
         LinearLayout streamActions = new LinearLayout(this);
         streamActions.setMinimumHeight(dp(48));
         addAction(streamActions,reduceBitrate,1,0);
@@ -455,7 +501,7 @@ public final class MainActivity extends Activity {
 
     private boolean chatVisible() {
         return chat != null && destination != null && mode() == StreamPolicy.Mode.KICK &&
-            showChat && (!portraitWorkspace() || !showSetup);
+            showChat && !showSetup;
     }
 
     private void configureWorkspace() {
@@ -466,18 +512,15 @@ public final class MainActivity extends Activity {
         // is configured only while no engine owns it. During a session Show chat
         // updates the content of an already reserved dock, not any parent/size.
         if (!sessionView.active() || forcePreviewLayout) {
-            workspace.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-            monitor.setLayoutParams(portrait
-                ? new LinearLayout.LayoutParams(-1,showSetup ? -2 : 0,showSetup ? 0f : 1f)
-                : new LinearLayout.LayoutParams(0,-1,showSetup ? 3.2f : 1f));
-            LinearLayout.LayoutParams settingsSlot = portrait
-                ? new LinearLayout.LayoutParams(-1,0,1f) : new LinearLayout.LayoutParams(0,-1,2f);
-            if (portrait) settingsSlot.topMargin = dp(9);
-            else settingsSlot.setMarginStart(dp(12));
-            settings.setLayoutParams(settingsSlot);
-            settings.setVisibility(showSetup ? View.VISIBLE : View.GONE);
-            LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,
-                portrait && showSetup ? -2 : 0,portrait && showSetup ? 0f : 1f);
+            // Settings is a distinct idle-only screen. The monitor stays in the
+            // same parent; hiding it is allowed only before any engine owns it.
+            workspace.setOrientation(LinearLayout.VERTICAL);
+            monitor.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1f));
+            boolean settingsVisible = StudioHomePolicy.settingsVisible(showSetup,sessionView.active());
+            monitor.setVisibility(settingsVisible ? View.GONE : View.VISIBLE);
+            settings.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1f));
+            settings.setVisibility(settingsVisible ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,0,1f);
             bodySlot.topMargin = dp(7);
             bodySlot.bottomMargin = dp(7);
             monitorBody.setLayoutParams(bodySlot);
@@ -489,8 +532,8 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(0,-1,2.1f);
                 chatSlot.setMarginStart(dp(8));
                 chat.setLayoutParams(chatSlot);
-            } else if (portrait) {
-                // Fixed portrait monitor slot even when Setup is open. The
+            } else if (portrait && kick) {
+                // Fixed portrait monitor slot even when chat is hidden. The
                 // SurfaceView never changes size when the chat changes visibility.
                 int screenDp = getResources().getConfiguration().screenHeightDp;
                 int previewDp = Math.max(90,Math.min(132,screenDp / 6));
@@ -499,7 +542,7 @@ public final class MainActivity extends Activity {
                 chatSlot.topMargin = dp(8);
                 chat.setLayoutParams(chatSlot);
             } else previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
-            chat.setVisibility(kick && (!portrait || !showSetup) ? View.VISIBLE : View.GONE);
+            chat.setVisibility(kick && !showSetup ? View.VISIBLE : View.GONE);
         }
         boolean dockAvailable = chat.getVisibility() == View.VISIBLE;
         chat.enabled(visible && dockAvailable && workspaceResumed);
@@ -507,8 +550,26 @@ public final class MainActivity extends Activity {
         chatToggle.setEnabled(!sessionView.active() || dockAvailable);
         chatToggle.setText(visible && dockAvailable ? "Hide chat" : "Show chat");
         chatToggle.setContentDescription(visible && dockAvailable ? "Hide Kick chat" : "Show Kick chat");
-        setupToggle.setEnabled(!sessionView.active());
-        setupToggle.setText(sessionView.active() ? "Setup locked" : showSetup ? "Hide setup" : "Show setup");
+        setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart));
+        setupToggle.setText(sessionView.active() ? "Settings locked" : "Settings");
+        setupToggle.setContentDescription(sessionView.active() ? "Stop before changing stream setup" : "Open stream settings");
+    }
+
+    private void closeSettings() {
+        if (sessionView.active()) return;
+        View focus = getCurrentFocus();
+        if (focus != null) {
+            android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(focus.getWindowToken(),0);
+            focus.clearFocus();
+        }
+        showSetup = false;
+        configureWorkspace();
+    }
+
+    @Override public void onBackPressed() {
+        if (showSetup && !sessionView.active()) { closeSettings(); return; }
+        super.onBackPressed();
     }
 
     private void editChatChannel() {
@@ -673,6 +734,7 @@ public final class MainActivity extends Activity {
             headline.setText(message);
             headline.setContentDescription(message);
         }
+        if (settingsStatus != null && !message.contentEquals(settingsStatus.getText())) settingsStatus.setText(message);
     }
 
     private void renderMonitorBadge() {
@@ -707,6 +769,7 @@ public final class MainActivity extends Activity {
         renderMonitorBadge();
         boolean idle = !sessionView.active();
         connect.setEnabled(streamService!=null && idle && !pendingStart);
+        setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(!idle,pendingStart));
         checkUsb.setEnabled(idle && sourceChoice() == StreamSourceChoice.USB);
         checkUsb.setVisibility(sourceChoice() == StreamSourceChoice.USB ? View.VISIBLE : View.GONE);
         sourcePicker.setEnabled(idle && !pendingStart);
@@ -720,7 +783,8 @@ public final class MainActivity extends Activity {
         quickLab.setEnabled(streamService!=null && labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || sessionView.state() == StreamSession.State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
-        adaptive.setEnabled(idle);
+        adaptive.setEnabled(false);
+        labAdaptive.setEnabled(idle && labAvailable && mode() == StreamPolicy.Mode.LAB);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
@@ -825,7 +889,7 @@ public final class MainActivity extends Activity {
     }
     private void launch(int g,String path) {
         if(streamService==null || !activityResumed) { put("Return to the visible Studio before starting."); return; }
-        streamService.launchVisible(g,path,mode(),labAvailable && adaptive.isChecked());
+        streamService.launchVisible(g,path,mode(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked());
     }
 
     private int reliefTarget() { return sessionView.reliefTarget(); }
@@ -892,7 +956,7 @@ public final class MainActivity extends Activity {
     private void onSessionView(StreamSession.View next) {
         StreamSession.View old=sessionView; sessionView=next;
         if(next.state()==StreamSession.State.STOPPED && old.active()) {
-            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=true;
+            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=false;
             if(chat!=null)chat.enabled(false);
         }
         if(!next.message().isEmpty())put(next.message());
