@@ -310,7 +310,7 @@ public final class MainActivity extends Activity {
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
         adaptive = new CheckBox(this);
-        adaptive.setText("Adaptive video bitrate");
+        adaptive.setText("Adaptive video bitrate (experimental)");
         adaptive.setTextSize(13);
         adaptive.setTextColor(TEXT);
         adaptive.setMinimumHeight(dp(48));
@@ -320,7 +320,7 @@ public final class MainActivity extends Activity {
             if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
         });
         options.addView(adaptive);
-        addSpaced(options,studio.text("Automatically adjusts video bitrate from actual sender pressure. Keeps audio and frame rate unchanged.",12,SECONDARY),5);
+        addSpaced(options,studio.text("Off by default. Opt in to video-only adaptation from measured sender pressure. Constrained-link recovery is not fully qualified; the fixed preset is safer. Audio and frame rate stay unchanged.",12,SECONDARY),5);
         labAdaptive = new CheckBox(this);
         labAdaptive.setText("Adaptive bitrate and cadence (private lab experiment)");
         labAdaptive.setTextSize(13);

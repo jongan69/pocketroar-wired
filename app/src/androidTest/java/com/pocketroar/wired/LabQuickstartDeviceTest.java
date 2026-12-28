@@ -46,7 +46,7 @@ public final class LabQuickstartDeviceTest {
                 for(View v:views(a))if(v instanceof Spinner s&&s.getCount()==4&&"Kick".equals(s.getItemAtPosition(0)))s.setSelection(2);
                 for(View v:views(a))if(v instanceof CheckBox c) {
                     if(c.getText().toString().contains("Synthetic video")) c.setChecked(true);
-                    if(c.getText().toString().equals("Adaptive video bitrate")) c.setChecked(false);
+                    if(c.getText().toString().startsWith("Adaptive video bitrate")) c.setChecked(false);
                     if(c.getText().toString().contains("Adaptive bitrate and cadence")) c.setChecked(useAdaptive);
                 }
             });

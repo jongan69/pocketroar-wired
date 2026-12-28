@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 public class StreamSafetyPreferencesTest {
     @Test public void absentSettingsUseSafeRequestedDefaults() {
         var value=StreamSafetyPreferences.read(Map.of());
-        assertTrue(value.adaptiveBitrate());
+        assertFalse(value.adaptiveBitrate());
         assertTrue(value.keepAlive());
         assertFalse(value.phoneFallback());
         assertFalse(value.labAdaptive());
@@ -26,6 +26,8 @@ public class StreamSafetyPreferencesTest {
         var value=StreamSafetyPreferences.read(Map.of(StreamSafetyPreferences.ADAPTIVE,false,
             StreamSafetyPreferences.KEEP_ALIVE,false,StreamSafetyPreferences.PHONE_FALLBACK,true));
         assertFalse(value.adaptiveBitrate()); assertFalse(value.keepAlive()); assertTrue(value.phoneFallback());
+        assertTrue(StreamSafetyPreferences.read(Map.of(StreamSafetyPreferences.ADAPTIVE,true)).adaptiveBitrate());
+        assertFalse(StreamSafetyPreferences.read(Map.of(StreamSafetyPreferences.ADAPTIVE,"true")).adaptiveBitrate());
         var malformed=StreamSafetyPreferences.read(Map.of(StreamSafetyPreferences.PHONE_FALLBACK,"true",
             StreamSafetyPreferences.KEEP_ALIVE,"true"));
         assertFalse(malformed.phoneFallback()); assertFalse(malformed.keepAlive());

@@ -12,7 +12,7 @@ record StreamSafetyPreferences(boolean adaptiveBitrate, boolean keepAlive, boole
 
     static StreamSafetyPreferences read(Map<String, ?> values) {
         return new StreamSafetyPreferences(
-            readBoolean(values, ADAPTIVE, true),
+            readBoolean(values, ADAPTIVE, false),
             readBoolean(values, KEEP_ALIVE, true),
             readBoolean(values, PHONE_FALLBACK, false),
             readBoolean(values, LAB_ADAPTIVE, false));
