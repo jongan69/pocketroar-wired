@@ -16,7 +16,8 @@ and following recreation before Stop. The single-connection host relay and
 receiver provide evidence, not a UI status alone.
 
 On the explicitly authorized idle device, after the owner installs
-the matching debug and Android-test APKs with the ordinary permission flow,
+the matching debug and Android-test APKs with the ordinary permission flow
+(camera, microphone, and Android 13+ notifications granted before the test),
 run from repository root:
 
 ```sh

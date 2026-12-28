@@ -111,6 +111,14 @@ public final class ForegroundContinuityDeviceTest {
         assertTrue("Private lab debug build only", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
         assertEquals("Hard-coded local test receiver only", SERVER, BuildConfig.WIRED_LAB_SERVER);
         assertEquals("Disposable fixture key only", KEY, BuildConfig.WIRED_LAB_KEY);
+        var ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertEquals("Grant camera permission in normal device flow before qualification",
+            android.content.pm.PackageManager.PERMISSION_GRANTED, ctx.checkSelfPermission(android.Manifest.permission.CAMERA));
+        assertEquals("Grant microphone permission in normal device flow before qualification",
+            android.content.pm.PackageManager.PERMISSION_GRANTED, ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO));
+        if (android.os.Build.VERSION.SDK_INT >= 33) assertEquals(
+            "Grant notification permission in normal device flow before background qualification",
+            android.content.pm.PackageManager.PERMISSION_GRANTED, ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS));
     }
 
     private static MainActivity start(Instrumentation inst) {
