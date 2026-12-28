@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private KickChatDock chat;
     private Button chatToggle, setupToggle;
     private boolean showChat, showSetup, workspaceResumed;
+    private android.window.OnBackInvokedCallback settingsBack;
     private DeviceStatusReader deviceStatusReader;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
@@ -316,7 +317,7 @@ public final class MainActivity extends Activity {
         adaptive.setChecked(safety.adaptiveBitrate());
         adaptive.setEnabled(false); // Enabled only with the separately reviewed live controller.
         adaptive.setOnCheckedChangeListener((v, checked) -> {
-            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
         });
         options.addView(adaptive);
         addSpaced(options,studio.text("Normal-session preference. This isolated build still uses manual bitrate reduction until the live controller is integrated.",12,SECONDARY),5);
@@ -327,7 +328,7 @@ public final class MainActivity extends Activity {
         labAdaptive.setMinimumHeight(dp(48));
         labAdaptive.setChecked(safety.labAdaptive());
         labAdaptive.setOnCheckedChangeListener((v, checked) -> {
-            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.LAB_ADAPTIVE,checked).apply();
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.LAB_ADAPTIVE,checked).apply();
         });
         labAdaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(labAdaptive);
@@ -362,7 +363,7 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setMinimumHeight(dp(48));
         keepCameraRecovery.setChecked(safety.keepAlive());
         keepCameraRecovery.setOnCheckedChangeListener((v, checked) -> {
-            if (engine == null) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.KEEP_ALIVE,checked).apply();
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.KEEP_ALIVE,checked).apply();
         });
         keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(keepCameraRecovery);
@@ -553,6 +554,19 @@ public final class MainActivity extends Activity {
         setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart));
         setupToggle.setText(sessionView.active() ? "Settings locked" : "Settings");
         setupToggle.setContentDescription(sessionView.active() ? "Stop before changing stream setup" : "Open stream settings");
+        syncSettingsBack();
+    }
+
+    private void syncSettingsBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        boolean intercept = workspaceResumed && showSetup && !sessionView.active();
+        if (intercept && settingsBack == null) {
+            settingsBack = this::closeSettings;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, settingsBack);
+        } else if (!intercept && settingsBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(settingsBack);
+            settingsBack = null;
+        }
     }
 
     private void closeSettings() {
@@ -825,7 +839,10 @@ public final class MainActivity extends Activity {
     private StreamPolicy.Output displayedOutput() { return sessionView.output() != null ? sessionView.output() : selectedOutput(); }
 
     private void prepare() {
-        if (streamService == null || sessionView.active() || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (streamService == null || sessionView.active()) { pendingLabStart = false; return; }
+        if (showSetup || !preview.getHolder().getSurface().isValid() || preview.getWidth() <= 0 || preview.getHeight() <= 0) {
+            pendingLabStart = false; put("Wait for the home preview to appear, then tap Connect source."); return;
+        }
         if (missingPermission()) { pendingLabStart = false; put("Camera and microphone permission are required. Tap Connect source to retry."); return; }
         final StreamSourceChoice selectedSource = sourceChoice();
         final boolean synthetic = labAvailable && pattern.isChecked();
@@ -988,7 +1005,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();activityResumed=true;if(streamService!=null)streamService.session().visible(true);}
     @Override protected void onPause(){activityResumed=false;if(streamService!=null)streamService.session().visible(false);super.onPause();}
     @Override protected void onStop() {
-        workspaceResumed=false;if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
+        workspaceResumed=false;syncSettingsBack();if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
         if(streamService!=null){streamService.detachListener(sessionListener);streamService.session().detachPreview(previewOwner);streamService=null;}
         if(serviceBound){unbindService(streamConnection);serviceBound=false;}
         super.onStop();
