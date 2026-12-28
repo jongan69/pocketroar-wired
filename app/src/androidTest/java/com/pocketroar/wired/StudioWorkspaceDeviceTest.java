@@ -26,18 +26,33 @@ public final class StudioWorkspaceDeviceTest {
                 ScrollView settings = activity.findViewById(R.id.studio_settings);
                 assertEquals("STANDBY", badge.getText().toString());
                 assertTrue(preview.isShown());
-                assertTrue(settings.isShown());
+                assertFalse("Home does not expose settings or credentials",settings.isShown());
                 assertTrue(preview.getWidth() > 0 && preview.getHeight() > 0);
                 assertEquals(16.0 / 9, (double) preview.getWidth() / preview.getHeight(), .04);
                 ViewGroup content = activity.findViewById(android.R.id.content);
                 assertAction(content, "Connect source", true, activity);
                 assertAction(content, "Go live", false, activity);
                 assertAction(content, "Stop", false, activity);
-                assertAction(content, "Session diagnostics", true, activity);
-                assertTrue(findAction(content, "Session diagnostics").performClick());
-                // Inspecting the local summary never arms the camera or publisher.
-                assertEquals("STANDBY", badge.getText().toString());
-                assertFalse(findAction(content, "Go live").isEnabled());
+                assertAction(content, "Settings", true, activity);
+                assertTrue(findAction(content,"Settings").performClick());
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                SurfaceView preview = activity.findViewById(R.id.camera_monitor);
+                ScrollView settings = activity.findViewById(R.id.studio_settings);
+                ViewGroup content = activity.findViewById(android.R.id.content);
+                assertFalse(preview.isShown());
+                assertTrue(settings.isShown());
+                assertAction(content,"Back to home",true,activity);
+                assertTrue(findAction(content,"Session diagnostics").isShown());
+                assertTrue(findAction(content,"Back to home").performClick());
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                assertTrue(activity.findViewById(R.id.camera_monitor).isShown());
+                assertFalse(activity.findViewById(R.id.studio_settings).isShown());
+                TextView badge = activity.findViewById(R.id.monitor_state);
+                assertEquals("STANDBY",badge.getText().toString());
             });
         } finally {
             inst.runOnMainSync(activity::finish);
