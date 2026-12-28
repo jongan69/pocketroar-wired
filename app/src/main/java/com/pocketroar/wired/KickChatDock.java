@@ -73,7 +73,7 @@ final class KickChatDock extends LinearLayout {
     }
 
     String channel() { return channel; }
- 
+
     void channel(String value) {
         String normalized = KickChatPolicy.channel(value);
         if (normalized.equals(channel)) return;
