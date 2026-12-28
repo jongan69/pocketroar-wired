@@ -700,7 +700,15 @@ public final class MainActivity extends Activity {
         if (recoveryAudioManager == null) return;
         recoveryAudioCallback = new AudioDeviceCallback() {
             @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { changed(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { changed(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                if (generation != g || recoveryAudioCallback != this) return;
+                RecoveryMicrophoneRoute route = recoveryMicRoute;
+                if (route != null) for (AudioDeviceInfo device : removed) {
+                    if (device.isSource() && usbAudioInput(device.getType()))
+                        route.removedUsbInput(device.getId());
+                }
+                changed();
+            }
             private void changed() {
                 if (generation == g && recoveryAudioCallback == this) refreshRecoveryMicrophone(true);
             }
