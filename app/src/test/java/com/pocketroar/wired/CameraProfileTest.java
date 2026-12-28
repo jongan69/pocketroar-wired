@@ -1,6 +1,7 @@
 package com.pocketroar.wired;
 
 import org.junit.Test;
+import java.util.List;
 import static org.junit.Assert.*;
 
 public class CameraProfileTest {
@@ -17,5 +18,20 @@ public class CameraProfileTest {
         assertFalse(profile.matches(1920, 1080, 25));
         assertEquals(1280, StreamPolicy.WIDTH);
         assertEquals(720, StreamPolicy.HEIGHT);
+    }
+    @Test public void eachReplacementNegotiatesOnlyItsAdvertisedMode() {
+        var hd = new CameraProfile.Mode(1920,1080,30);
+        var output = new CameraProfile.Mode(1280,720,30);
+        var sd = new CameraProfile.Mode(960,540,30);
+        var sony = CameraProfile.forVendor(CameraProfile.SONY_VENDOR);
+        var dji = CameraProfile.forVendor(0x1234);
+        assertEquals(output,sony.recoveryMode(List.of(hd,output),hd));
+        assertEquals(hd,dji.recoveryMode(List.of(hd,output),output));
+        assertEquals(output,dji.recoveryMode(List.of(output),output));
+        assertEquals(sd,dji.recoveryMode(List.of(sd),null));
+        assertNull(dji.recoveryMode(List.of(new CameraProfile.Mode(640,480,30)),null));
+        assertNull(dji.recoveryMode(List.of(new CameraProfile.Mode(1920,1080,25)),null));
+        assertNull(dji.recoveryMode(List.of(),output)); // no descriptor: only exact requested readback
+        assertEquals(hd,dji.recoveryMode(List.of(),hd));
     }
 }
