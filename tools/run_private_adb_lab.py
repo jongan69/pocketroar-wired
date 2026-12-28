@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from summarize_private_bench import sender_summary
+from qualify_normal_abr import qualify_normal
 
 TOOLS = Path(__file__).resolve().parent
 APP = "com.pocketroar.wired"
@@ -20,6 +21,7 @@ PORT = "tcp:19355"
 PROFILES = {
     "quick": ("prefillAndOnePressStartAfterFrame", 35, .5, .25, [], 0),
     "home": ("homeAndActivityRecreationKeepOnePrivatePublisherUntilStop", 110, 20., .50, ["100:8000"], 0),
+    "normal-adaptive": ("normalPolicyDownshiftsAndRecoversWithoutReplacingPublisher", 180, 100., .50, ["18:8000", "32:2400", "75:8000"], 0),
     "fixed-moving": ("fixedConstrainedMovingScene", 120, 50, 1., [], 66),
     "adaptive-moving": ("adaptiveConstrainedMovingScene", 120, 50, 1., [], 66),
     "adaptive-endurance": ("adaptiveVariableLinkEndurance", 270, 190, 1.,
@@ -50,11 +52,14 @@ def commands(adb, serial, profile, capture):
     if profile == "home":
         instrument += ["-e", "foreground_home_lab", "true"]
         test_class = ".ForegroundContinuityDeviceTest"
+    if profile == "normal-adaptive":
+        instrument += ["-e", "normal_abr_lab", "true"]
+        test_class = ".NormalAdaptivePrivateDeviceTest"
     instrument += ["-e", "class", APP + test_class + "#" + method, RUNNER]
     qualify = [sys.executable, str(TOOLS / "qualify_receiver.py"), str(capture),
         "--minimum-seconds", str(seconds), "--video-gap", str(gap), "--audio-gap", ".1",
         "--av-offset", ".25", "--min-audio-pps", "45"]
-    if profile == "home":
+    if profile in ("home", "normal-adaptive"):
         qualify += ["--min-video-pps", "18"]
     return base, receiver, relay, instrument, qualify, timeout, samples
 
@@ -235,6 +240,13 @@ def run(adb, serial, profile, output):
                 result["receiver_exit_code"] = receiver_child.wait(15)
             except subprocess.TimeoutExpired:
                 raise RuntimeError("receiver did not finish after app stopped")
+            if profile == "normal-adaptive":
+                try:
+                    relay_child.wait(5)
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError("single private relay did not finish after Stop")
+                result["normal_adaptive"] = qualify_normal(raw, (output / "relay.log").read_text(errors="replace"))
+                result["failures"].extend(result["normal_adaptive"]["failures"])
         evidence = subprocess.run(qualify, capture_output=True, text=True, timeout=120)
         result["receiver"] = json.loads(evidence.stdout)
         if evidence.returncode or not result["receiver"].get("pass"):
