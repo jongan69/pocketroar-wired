@@ -22,7 +22,7 @@ if (!(ownerUvc15 in ['true','false'])) throw new GradleException('wiredOwnerUvc1
 if (ownerUvc15 == 'true' && debugFlag != 'true') throw new GradleException('UVC1.5 candidate requires explicit engineering debug mode')
 def sonyUvc = file('libs/UVCAndroid-sony-bulk-patched.aar')
 def ownerNative = file('libs/UVCAndroid-uvc15-owner-arm.aar')
-def expectedOwnerNative = '036f8e908733ab2cd385db7c2c6004acd89f221e24fc920dff6e7c52e487521a'
+def expectedOwnerNative = '59b901e2043c3e7839aa2b9504a18740fd1d21cfd222160e915c84c52210e843'
 def labServer = providers.gradleProperty('wiredLabServer')
     .orElse(providers.environmentVariable('WIRED_LAB_SERVER')).orElse('rtmp://127.0.0.1:19355/live').get()
 def labKey = providers.gradleProperty('wiredLabKey')

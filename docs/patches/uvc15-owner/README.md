@@ -12,7 +12,7 @@ Actual Action6 regression: VC iface3 header 0d240150014e00006cdc020104 declares 
 - Historical first candidate AAR SHA256 b93d3f6e201e260b4f8b1961ebfddc7884c8f05cfa3d6d5d388d5f21f2abed19. Exact original AAR copied entrywise except replaced two ARM libuvc.so entries and removed all x86/x86_64 native entries (12). Every other surviving entry byte identical, including original Java classes, licensed notices, consumers and unmodified dependencies. Source patch bundled here and all original library license terms preserved.
 
 ## Reproduce
-Apply action6-uvc15.patch and then generic-mjpeg/strict-iso-mjpeg.patch, in that order, only to a disposable checkout of the exact SDK revision. Run extracted native source test (no USB/ADB):
+Apply action6-uvc15.patch, then generic-mjpeg/strict-iso-mjpeg.patch, then diagnostics/diagnostics.patch, in that order, only to a disposable checkout of the exact SDK revision. Run extracted native source test (no USB/ADB):
 python3 test_action6_vc_probe.py /path/to/expo-sony-camera
 From that SDK's third_party/UVCAndroid/libuvccamera/src/main directory, use the exact NDK and native makefiles:
 ndk-build NDK_PROJECT_PATH="$PWD" APP_BUILD_SCRIPT="$PWD/jni/Android.mk" NDK_APPLICATION_MK="$PWD/jni/Application.mk" APP_PLATFORM=android-21 APP_MODULES=uvc 'APP_ABI=arm64-v8a armeabi-v7a' NDK_DEBUG=0 NDK_OUT=/path/to/obj NDK_LIBS_OUT=/path/to/libs
@@ -21,11 +21,20 @@ Repack original AAR preserving each ZipInfo and original bytes except two new li
 Private owner app build: ./gradlew --no-daemon :app:assembleDebug -PwiredDebugMode=true -PwiredOwnerUvc15=true
 Existing release runtime notices remain generated from original release graph. Never publish this candidate or install without separately coordinated physical test. A valid native fixture or build is not proof of camera preview, audio route, stream or receiver.
 
-## Current strict ISO MJPEG owner candidate
+## Historical strict ISO MJPEG owner candidate
 
 The second source patch binds interface lookup to the exact selected interface and adds a complete-payload ISO MJPEG parser using actual FID/EOF/ERR, bounded header fields and frame buffers. It drops malformed, lost, incomplete or oversized frames rather than guessing packet boundaries inside JPEG bytes. Legacy Sony bulk framing remains distinct, with bounded split-marker and overflow handling. This is not a claim of physical ISO or generic bulk camera support.
 
 - Exact incremental source patch `generic-mjpeg/strict-iso-mjpeg.patch` SHA256 `bdfaeb3c4dea683e728485cae67397784af9d4036b865e644ad5eb4e7cf9e2bf`.
 - Exact extracted C fixture `generic-mjpeg/test.c` SHA256 `043c32adca12a0cd93eabb5f9cc45c4827159c81c3d69f51b3744be7e2051c03`, runner `generic-mjpeg/test.py` SHA256 `0cdf5b8c9894d9026ff014ca1e8ff0b81a9b3dd91ea9cfd4165b241ca84a7a31`. Copy the runner and fixture to a temporary directory before running to avoid leaving generated parser/test files in the tracked source. The runner extracts the actual functions from the twice-patched SDK `third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c`, invokes Clang ASan/UBSan, and runs 21 strict ISO and legacy bulk regression cases.
-- Current exact `app/libs/UVCAndroid-uvc15-owner-arm.aar` SHA256 `036f8e908733ab2cd385db7c2c6004acd89f221e24fc920dff6e7c52e487521a`. Only the two ARM `libuvc.so` entries differ in bytes from the historical first candidate, with all remaining entries unchanged.
-- Current ARM64 libuvc SHA256 `d385f658f6dfd1199902ad79c9d86861648084ab4c6c41c9f6452c7eda7034ba`; ARMv7 `974fddac9f9bd76c88884be43cd52c325282e4617186f583f082fedb32bb8e85`. Same NDK/build inputs, actual ABI, 16KiB ELF alignment and dependencies. x86/x86_64 are omitted only from the owner candidate; normal/release artifacts remain original.
+- Historical strict candidate AAR SHA256 `036f8e908733ab2cd385db7c2c6004acd89f221e24fc920dff6e7c52e487521a`. Only the two ARM `libuvc.so` entries differ in bytes from the historical first candidate, with all remaining entries unchanged.
+- Historical strict ARM64 libuvc SHA256 `d385f658f6dfd1199902ad79c9d86861648084ab4c6c41c9f6452c7eda7034ba`; ARMv7 `974fddac9f9bd76c88884be43cd52c325282e4617186f583f082fedb32bb8e85`. Same NDK/build inputs, actual ABI, 16KiB ELF alignment and dependencies. x86/x86_64 are omitted only from the owner candidate; normal/release artifacts remain original.
+
+## Current native diagnostic/resilience candidate
+
+Third incremental source patch `diagnostics/diagnostics.patch` SHA256 `a937d66304dad12d3210ae97514fc6c8e6f712d6943a3a7f58ecf52314716dc4`. The matching C fixture `diagnostics/test.c` SHA256 `29c02c93cf2fe0e0cac2eacee76a5f6c3448a840d47a18f027d9a0c63212591a` and runner `diagnostics/test.py` SHA256 `0cdf5b8c9894d9026ff014ca1e8ff0b81a9b3dd91ea9cfd4165b241ca84a7a31` re-run the 21 extracted parser cases on the combined source. Copy the runner to a disposable directory as above. First VC/48-byte and legacy probe fixtures also pass the combined source. Native logging identifies actual negotiated mode and frame/drop stages; it does not establish a physical camera or receiver result.
+
+- Exact current owner AAR `app/libs/UVCAndroid-uvc15-owner-arm.aar` SHA256 `59b901e2043c3e7839aa2b9504a18740fd1d21cfd222160e915c84c52210e843`.
+- ARM64 libuvc `be23ecb83f0de668d23f2b076542527e93a3093f9dafd567167bbf72fb5b01f4`; libUVCCamera `95b0f77614095e4b274dafbbbbe2babdfba4c8cd57fd1b5c113325fa35f6b4cc`.
+- ARMv7 libuvc `e6146800091149988ccd34da157ed60a11c39e0e1ea31969bc56fb179d9968d2`; libUVCCamera `b8a2d649b9c53c82540e300b4b2e078f4f3f84cf25caae00e4f8352f2f0532c4`.
+- Only these four entries differ from the prior strict owner archive; remaining bytes and exported dynamic symbols are unchanged, actual ARM ABI and 16KiB ELF alignment verified. Build both `uvc` and `UVCCamera` modules using the exact same NDK, native makefiles and ABI settings. This private debug candidate is not a Play/release artifact.
