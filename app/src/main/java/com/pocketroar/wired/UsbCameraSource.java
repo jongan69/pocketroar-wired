@@ -136,6 +136,13 @@ final class UsbCameraSource extends CameraInputSource {
         } catch (RuntimeException ignored) { return null; }
     }
 
+    static boolean hasPermission(Context context, CameraRecovery.Identity expected) {
+        try {
+            UsbDevice actual=soleVideoDevice(context); UsbManager manager=context.getSystemService(UsbManager.class);
+            return expected!=null && actual!=null && expected.equals(recoveryIdentity(actual)) && manager!=null && manager.hasPermission(actual);
+        } catch(RuntimeException ignored){return false;}
+    }
+
     @Override synchronized boolean readyNow() {
         try {
             UsbDevice d = soleVideoDevice();

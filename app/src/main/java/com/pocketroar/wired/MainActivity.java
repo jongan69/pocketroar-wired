@@ -43,12 +43,8 @@ import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
 import static com.pocketroar.wired.StudioColors.*;
 
 public final class MainActivity extends Activity {
-    private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private State state = State.IDLE;
-    private int generation = 0;
     private boolean labAvailable;
-    private RtmpStream engine;
     private TextView headline, stats, deviceStatus, monitorBadge;
     private StudioUi studio;
     private LinearLayout workspace, monitor, monitorBody;
@@ -58,12 +54,11 @@ public final class MainActivity extends Activity {
     private Button chatToggle, setupToggle;
     private boolean showChat, showSetup = true, workspaceResumed;
     private DeviceStatusReader deviceStatusReader;
-    private SessionDiagnostics sessionDiagnostics;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
         @Override public void run() {
             lastDeviceSnapshot = deviceStatusReader.read();
-            if (sessionDiagnostics != null) sessionDiagnostics.device(lastDeviceSnapshot);
+            if(streamService!=null)streamService.session().device(lastDeviceSnapshot);
             updateDeviceStatus();
             ui.postDelayed(this, 5_000L);
         }
@@ -78,30 +73,18 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality, sourcePicker, outputOrientation;
-    private StreamPolicy.Output activeOutput;
-    private boolean activeRecoveryOptIn;
     private StreamSourceChoice pendingSourceChoice;
-    private PhoneCameraSource phoneCamera;
     private CheckBox pattern, adaptive, keepCameraRecovery;
     private Button recoveryMicButton;
-    private StableCameraCompositor cameraBridge;
-    private CameraRecovery cameraRecovery;
-    private MicrophoneSource recoveryMic;
-    private RecoveryMicrophoneRoute recoveryMicRoute;
-    private AudioManager recoveryAudioManager;
-    private AudioDeviceCallback recoveryAudioCallback;
-    private AdaptiveVideoBitrate controller;
-    private AdaptiveFramePressure framePressure;
-    private NetworkPressureMonitor networkPressure;
-    private long queueStatsAt = -1;
-    private int requestedFps;
-    private int configuredBitrate, requestedBitrate;
-    private long queueBytes;
-    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
-    private long reportedBitrate;
+    private boolean pendingStart,pendingLabStart;
+    private StreamSession.View sessionView=StreamSession.View.idle();
+    private StreamForegroundService streamService;
+    private boolean serviceBound, activityResumed, forcePreviewLayout;
+    private final Object previewOwner=new Object();
+    private final java.util.function.Consumer<StreamSession.View> sessionListener=this::onSessionView;
     private static final int PERMS = 72;
+    private static final int NOTIFY_PERMISSION = 74;
     private static final int PICK_GRAPHIC = 73;
-    private long lastVideoPackets, lastVideoAt;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -161,7 +144,7 @@ public final class MainActivity extends Activity {
         setupToggle = studio.button("Hide setup", StudioUi.Action.SECONDARY);
         setupToggle.setId(R.id.show_setup);
         setupToggle.setOnClickListener(v -> {
-            if (engine != null) return;
+            if (sessionView.active()) return;
             showSetup = !showSetup;
             configureWorkspace();
         });
@@ -243,7 +226,7 @@ public final class MainActivity extends Activity {
         creatorSetup = button("Open creator setup");
         addSpaced(options, creatorSetup, 4);
         creatorSetup.setOnClickListener(v -> {
-            if (engine != null) return;
+            if (sessionView.active()) return;
             String url = mode() == StreamPolicy.Mode.KICK ? "https://dashboard.kick.com/channel/stream" :
                 mode() == StreamPolicy.Mode.TIKTOK ? "https://livecenter.tiktok.com/activity/obs_onboarding" : null;
             if (url != null) {
@@ -255,7 +238,7 @@ public final class MainActivity extends Activity {
         kickDraft.setVisibility(View.GONE);
         addSpaced(options, kickDraft, 4);
         kickDraft.setOnClickListener(v -> {
-            if (engine == null && mode() == StreamPolicy.Mode.KICK) {
+            if (!sessionView.active() && mode() == StreamPolicy.Mode.KICK) {
                 new KickDraftEditor(this, () -> put(getString(R.string.kick_draft_saved))).show();
             }
         });
@@ -373,9 +356,9 @@ public final class MainActivity extends Activity {
         addSpaced(options, sessionSummary, 4);
         sessionSummary.setOnClickListener(v -> new AlertDialog.Builder(this)
             .setTitle("Session diagnostics · local only")
-            .setMessage(sessionDiagnostics == null
+            .setMessage(sessionView.diagnostic() == null
                 ? "Start a broadcast to collect a session summary. Nothing is uploaded or saved."
-                : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime())
+                : sessionView.diagnostic()
                     + "\n\nKept in this Studio screen only. Nothing is uploaded or saved.")
             .setPositiveButton("Close", null)
             .show());
@@ -384,7 +367,7 @@ public final class MainActivity extends Activity {
         privacyPolicy.setId(R.id.privacy_policy);
         addSpaced(options, privacyPolicy, 4);
         privacyPolicy.setOnClickListener(v -> {
-            if (engine != null) { put("Stop the current session before opening the privacy policy."); return; }
+            if (sessionView.active()) { put("Stop the current session before opening the privacy policy."); return; }
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url)))); }
             catch (RuntimeException ignored) { put(getString(R.string.privacy_policy_open_failed)); }
         });
@@ -393,7 +376,7 @@ public final class MainActivity extends Activity {
         openSourceNotices.setId(R.id.open_source_notices);
         addSpaced(options,openSourceNotices,4);
         openSourceNotices.setOnClickListener(v -> {
-            if (engine != null) { put("Stop the current session before opening notices."); return; }
+            if (sessionView.active()) { put("Stop the current session before opening notices."); return; }
             LegalNotices.open(this);
         });
 
@@ -410,11 +393,9 @@ public final class MainActivity extends Activity {
         stop.setOnClickListener(v -> reset("Stopped. No automatic restart."));
 
         preview.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) {}
-            @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
-            @Override public void surfaceDestroyed(SurfaceHolder h) {
-                if (engine != null) reset("Preview surface closed. Stream stopped.");
-            }
+            @Override public void surfaceCreated(SurfaceHolder h) { attachSessionPreview(); }
+            @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) { attachSessionPreview(); }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { if(streamService!=null)streamService.session().detachPreview(previewOwner); }
         });
         destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
@@ -439,7 +420,7 @@ public final class MainActivity extends Activity {
                 if (mode() != StreamPolicy.Mode.LAB) pendingLabStart = false;
                 saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
-                if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
+                if (sessionView.active() && (sessionView.state() == StreamSession.State.PREVIEW || sessionView.state() == StreamSession.State.READY)) updatePreviewStats();
                 updateDeviceStatus();
                 configureWorkspace();
                 controls();
@@ -448,7 +429,7 @@ public final class MainActivity extends Activity {
         });
         outputOrientation.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                if (engine == null && activeOutput == null && preview != null && preview.getParent() instanceof View slot) {
+                if (!sessionView.active() && sessionView.output() == null && preview != null && preview.getParent() instanceof View slot) {
                     slot.requestLayout();
                 }
             }
@@ -456,7 +437,7 @@ public final class MainActivity extends Activity {
         });
         sourcePicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                if (engine == null && !pendingStart) put(sourceInstruction());
+                if (!sessionView.active() && !pendingStart) put(sourceInstruction());
                 controls();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
@@ -484,7 +465,7 @@ public final class MainActivity extends Activity {
         // Changing a SurfaceView's dimensions can disturb the encoder. The layout
         // is configured only while no engine owns it. During a session Show chat
         // updates the content of an already reserved dock, not any parent/size.
-        if (engine == null) {
+        if (!sessionView.active() || forcePreviewLayout) {
             workspace.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             monitor.setLayoutParams(portrait
                 ? new LinearLayout.LayoutParams(-1,showSetup ? -2 : 0,showSetup ? 0f : 1f)
@@ -523,11 +504,11 @@ public final class MainActivity extends Activity {
         boolean dockAvailable = chat.getVisibility() == View.VISIBLE;
         chat.enabled(visible && dockAvailable && workspaceResumed);
         chatToggle.setVisibility(kick ? View.VISIBLE : View.GONE);
-        chatToggle.setEnabled(engine == null || dockAvailable);
+        chatToggle.setEnabled(!sessionView.active() || dockAvailable);
         chatToggle.setText(visible && dockAvailable ? "Hide chat" : "Show chat");
         chatToggle.setContentDescription(visible && dockAvailable ? "Hide Kick chat" : "Show Kick chat");
-        setupToggle.setEnabled(engine == null);
-        setupToggle.setText(engine != null ? "Setup locked" : showSetup ? "Hide setup" : "Show setup");
+        setupToggle.setEnabled(!sessionView.active());
+        setupToggle.setText(sessionView.active() ? "Setup locked" : showSetup ? "Hide setup" : "Show setup");
     }
 
     private void editChatChannel() {
@@ -627,6 +608,8 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==NOTIFY_PERMISSION){put(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+            ?"Notifications enabled. Tap Go Live when ready.":"Broadcast requires the persistent Stop notification. Enable notifications in Android settings.");return;}
         if (code == PERMS && pendingStart) {
             pendingStart = false;
             StreamSourceChoice requested = pendingSourceChoice;
@@ -643,7 +626,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
-        if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || engine != null) return;
+        if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || sessionView.active()) return;
         Uri uri = data.getData();
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -676,6 +659,7 @@ public final class MainActivity extends Activity {
     }
 
     private StreamPolicy.Mode mode() {
+        if(sessionView.activeMode()!=null && (sessionView.state()==StreamSession.State.CONNECTING || sessionView.state()==StreamSession.State.PUBLISHING))return sessionView.activeMode();
         return switch(destination.getSelectedItemPosition()) {
             case 1 -> StreamPolicy.Mode.CUSTOM;
             case 2 -> StreamPolicy.Mode.LAB;
@@ -692,37 +676,37 @@ public final class MainActivity extends Activity {
     }
 
     private void renderMonitorBadge() {
-        switch (state) {
+        switch (sessionView.state()) {
             case IDLE -> studio.pill(monitorBadge, "STANDBY", SECONDARY, CONTROL);
             case PREVIEW -> studio.pill(monitorBadge, "PREPARING", AMBER, AMBER_SHADE);
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (cameraRecovery != null && cameraRecovery.holding())
+                if (sessionView.cameraHolding())
                     studio.pill(monitorBadge, "CAMERA RECONNECT", AMBER, AMBER_SHADE);
-                else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.AUDIO_DROPS)
+                else if (sessionView.pressure() == NetworkPressureMonitor.Status.AUDIO_DROPS)
                     studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
-                else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.CONGESTED)
+                else if (sessionView.pressure() == NetworkPressureMonitor.Status.CONGESTED)
                     studio.pill(monitorBadge,getString(R.string.network_badge_pressure),AMBER,AMBER_SHADE);
-                else if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
+                else if (sessionView.everSent()) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
                 else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
             }
             case STOPPED -> studio.pill(monitorBadge, "STOPPED", SECONDARY, CONTROL);
         }
     }
     private boolean canEditDestination() {
-        return state != State.CONNECTING && state != State.PUBLISHING;
+        return sessionView.state() != StreamSession.State.CONNECTING && sessionView.state() != StreamSession.State.PUBLISHING;
     }
     private void updatePreviewStats() {
-        stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
+        stats.setText(sessionView.synthetic() && mode() != StreamPolicy.Mode.LAB
             ? "Synthetic preview: select Private Wi-Fi lab to publish."
             : "Preview only · " + displayedOutput().resolutionLabel() + ". Nothing is being sent.");
         stats.setContentDescription(stats.getText());
     }
     private void controls() {
         renderMonitorBadge();
-        boolean idle = engine == null;
-        connect.setEnabled(idle && !pendingStart);
+        boolean idle = !sessionView.active();
+        connect.setEnabled(streamService!=null && idle && !pendingStart);
         checkUsb.setEnabled(idle && sourceChoice() == StreamSourceChoice.USB);
         checkUsb.setVisibility(sourceChoice() == StreamSourceChoice.USB ? View.VISIBLE : View.GONE);
         sourcePicker.setEnabled(idle && !pendingStart);
@@ -732,8 +716,8 @@ public final class MainActivity extends Activity {
         boolean editable = canEditDestination();
         saveDestination.setEnabled(editable);
         forgetDestination.setEnabled(editable);
-        go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || state == State.READY));
+        go.setEnabled(sessionView.state() == StreamSession.State.READY && (!sessionView.synthetic() || mode() == StreamPolicy.Mode.LAB));
+        quickLab.setEnabled(streamService!=null && labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || sessionView.state() == StreamSession.State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         adaptive.setEnabled(idle);
@@ -745,21 +729,21 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setEnabled(idle && wiredRecovery);
         keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
         if (recoveryMicButton != null) {
-            recoveryMicButton.setVisibility(recoveryMic != null ? View.VISIBLE : View.INVISIBLE);
-            recoveryMicButton.setEnabled(recoveryMic != null && state == State.PUBLISHING);
-            if (recoveryMic != null) recoveryMicButton.setText(recoveryMic.isMuted() ? "Resume microphone" : "Mute microphone");
+            recoveryMicButton.setVisibility(sessionView.micAvailable() ? View.VISIBLE : View.INVISIBLE);
+            recoveryMicButton.setEnabled(sessionView.micAvailable() && sessionView.state() == StreamSession.State.PUBLISHING);
+            if (sessionView.micAvailable()) recoveryMicButton.setText(sessionView.micMuted() ? "Resume microphone" : "Mute microphone");
         }
         server.setEnabled(editable);
         key.setEnabled(editable);
         updateReliefControl();
-        reduceBitrate.setVisibility(state == State.PUBLISHING ? View.VISIBLE : View.INVISIBLE);
+        reduceBitrate.setVisibility(sessionView.state() == StreamSession.State.PUBLISHING ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void quickStartLab() {
-        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
+        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (sessionView.active() && sessionView.state() != StreamSession.State.READY)) return;
         try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
-        if (state == State.READY) { requestStart(); return; }
+        if (sessionView.state() == StreamSession.State.READY) { requestStart(); return; }
         if (!preview.getHolder().getSurface().isValid()) { put("Wait for the preview to appear, then retry private test."); return; }
         pendingLabStart = true;
         if (missingPermission()) {
@@ -774,10 +758,10 @@ public final class MainActivity extends Activity {
         return outputOrientation == null || outputOrientation.getSelectedItemPosition() != StreamPolicy.Output.PORTRAIT.ordinal()
             ? StreamPolicy.Output.LANDSCAPE : StreamPolicy.Output.PORTRAIT;
     }
-    private StreamPolicy.Output displayedOutput() { return activeOutput != null ? activeOutput : selectedOutput(); }
+    private StreamPolicy.Output displayedOutput() { return sessionView.output() != null ? sessionView.output() : selectedOutput(); }
 
     private void prepare() {
-        if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (streamService == null || sessionView.active() || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
         if (missingPermission()) { pendingLabStart = false; put("Camera and microphone permission are required. Tap Connect source to retry."); return; }
         final StreamSourceChoice selectedSource = sourceChoice();
         final boolean synthetic = labAvailable && pattern.isChecked();
@@ -796,299 +780,26 @@ public final class MainActivity extends Activity {
             showSetup = false;
             configureWorkspace();
         }
-        final int g = ++generation;
-        activeSynthetic = synthetic;
-        final StreamPolicy.Output output = selectedOutput();
-        activeOutput = output; // One immutable decision until reset()/stop.
-        final boolean recover = selectedSource == StreamSourceChoice.USB
-            && CameraRecovery.canArm(labAvailable, synthetic, keepCameraRecovery.isChecked());
-        activeRecoveryOptIn = recover;
-        final boolean wiredBridge = !synthetic && selectedSource == StreamSourceChoice.USB && (recover || output.portrait());
-        try {
-            MicrophoneSource audio = new MicrophoneSource();
-            VideoSource source;
-            if (wiredBridge) {
-                cameraRecovery = new CameraRecovery(android.os.SystemClock.elapsedRealtime());
-                recoveryMic = audio;
-                source = cameraBridge = createCameraBridge(g, recover, output);
-            } else if (synthetic) {
-                audio.mute(); // Do not transmit microphone audio in a synthetic lab benchmark.
-                source = new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")), output);
-            } else if (selectedSource.phone()) {
-                source = phoneCamera = new PhoneCameraSource(getApplicationContext(), ui, new CameraInputSource.Observer() {
-                    @Override public void waiting(String message) { if (generation == g) put(message); }
-                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
-                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
-                }, selectedSource, output);
-            } else {
-                source = new UsbCameraSource(getApplicationContext(), ui, new CameraInputSource.Observer() {
-                    @Override public void waiting(String message) { if (generation == g) put(message); }
-                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
-                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
-                });
-            }
-            RtmpStream s = new RtmpStream(getApplicationContext(), checker(g), source, audio);
-            engine = s;
-            s.setVideoCodec(VideoCodec.H264);
-            s.getStreamClient().setLogs(false);
-            s.getStreamClient().setTlsHostVerification(true); // RTMPS must verify certificate hostname.
-            s.getStreamClient().setReTries(0);
-            int b = StreamPolicy.bitrate(quality.getSelectedItemPosition());
-            configuredBitrate = b;
-            if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,output.rotation())
-                || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
-                reset(selectedSource.phone() && !synthetic
-                    ? "This phone camera could not accept a supported landscape mode or the microphone settings. Try another source."
-                    : "This device did not accept " + output.resolutionLabel() + " video or 48 kHz stereo audio. Stop and choose another orientation/source."); return;
-            }
-            if (wiredBridge) {
-                startRecoveryMicrophoneRouting(g);
-                refreshRecoveryMicrophone(false);
-            }
-            state = State.PREVIEW;
-            put(synthetic ? "Starting private lab pattern…" : selectedSource.phone()
-                ? "Waiting for moving phone camera images…" : "Waiting for a real USB camera frame…");
-            s.startPreview(preview,false);
-            configureWorkspace();
-            if (wiredBridge) ui.post(() -> pollCameraRecovery(g));
-            if (overlayMode != 0) {
-                Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
-                ImageFilterRender filter = new ImageFilterRender();
-                float ratio = (float) graphic.getWidth() / graphic.getHeight();
-                float outputRatio = (float) output.width() / output.height();
-                float w = Math.min(21f, 20f * ratio / outputRatio);
-                float h = Math.min(20f, w * outputRatio / ratio);
-                filter.setImage(graphic);
-                filter.setScale(w,h);
-                filter.setPosition(100f-w-3f,3f);
-                s.getGlInterface().setFilter(filter);
-            }
-            updatePreviewStats();
-            controls();
-            if (!wiredBridge) ui.postDelayed(() -> {
-                if (generation == g && state == State.PREVIEW)
-                    reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage()
-                        : source instanceof PhoneCameraSource ? "No moving phone camera frame arrived. Connect again or choose another camera."
-                        : "No usable test frame arrived.");
-            }, 20_000);
-        } catch (RuntimeException ignored) {
-            reset("Could not start the preview or the encoder.");
-        }
-    }
-
-    private void startRecoveryMicrophoneRouting(int g) {
-        recoveryMicRoute = new RecoveryMicrophoneRoute();
-        recoveryAudioManager = getSystemService(AudioManager.class);
-        if (recoveryAudioManager == null) return;
-        recoveryAudioCallback = new AudioDeviceCallback() {
-            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { changed(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
-                if (generation != g || recoveryAudioCallback != this) return;
-                RecoveryMicrophoneRoute route = recoveryMicRoute;
-                if (route != null) for (AudioDeviceInfo device : removed) {
-                    if (device.isSource() && usbAudioInput(device.getType()))
-                        route.removedUsbInput(device.getId());
-                }
-                changed();
-            }
-            private void changed() {
-                if (generation == g && recoveryAudioCallback == this) refreshRecoveryMicrophone(true);
-            }
-        };
-        try { recoveryAudioManager.registerAudioDeviceCallback(recoveryAudioCallback, ui); }
-        catch (RuntimeException ignored) { recoveryAudioCallback = null; } // Existing recovery poll is the fallback.
-    }
-
-    private static boolean usbAudioInput(int type) {
-        return type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET
-            || type == AudioDeviceInfo.TYPE_USB_ACCESSORY;
-    }
-
-    private boolean applyRecoveryMicrophone(RecoveryMicrophoneRoute.Input input,
-                                             Map<Integer, AudioDeviceInfo> actual) {
-        if (recoveryMic == null) return false;
-        try {
-            AudioDeviceInfo device = actual.get(input.id());
-            if (input.kind() != RecoveryMicrophoneRoute.Kind.DEFAULT && device == null) return false;
-            return recoveryMic.setPreferredDevice(device);
-        } catch (RuntimeException ignored) { return false; }
+        final StreamPolicy.Output output=selectedOutput();
+        final boolean recover=selectedSource==StreamSourceChoice.USB && CameraRecovery.canArm(labAvailable,synthetic,keepCameraRecovery.isChecked());
+        Bitmap graphic=overlayMode==0?null:overlayMode==1?brandMark():chosenImage.copy(Bitmap.Config.ARGB_8888,false);
+        streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,output,
+            StreamPolicy.bitrate(quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
 
     /** Route the existing AudioRecord, not the encoder/stream. USB enumeration may lag video. */
-    private void refreshRecoveryMicrophone(boolean force) {
-        RecoveryMicrophoneRoute route = recoveryMicRoute;
-        if (route == null || recoveryMic == null || recoveryAudioManager == null) return;
-        try {
-            List<RecoveryMicrophoneRoute.Input> inputs = new ArrayList<>();
-            Map<Integer, AudioDeviceInfo> actual = new HashMap<>();
-            for (AudioDeviceInfo device : recoveryAudioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
-                if (!device.isSource()) continue;
-                RecoveryMicrophoneRoute.Kind kind = usbAudioInput(device.getType())
-                    ? RecoveryMicrophoneRoute.Kind.USB
-                    : device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC ? RecoveryMicrophoneRoute.Kind.PHONE : null;
-                if (kind == null) continue;
-                actual.put(device.getId(), device);
-                inputs.add(new RecoveryMicrophoneRoute.Input(device.getId(), kind));
-            }
-            boolean cameraPresent = cameraRecovery != null && cameraRecovery.ready()
-                && cameraBridge != null && cameraBridge.cameraAvailable();
-            long now = android.os.SystemClock.elapsedRealtime();
-            RecoveryMicrophoneRoute.Input before = route.accepted();
-            CameraRecovery.Identity current = cameraPresent ? cameraRecovery.presentedIdentity() : null;
-            UsbCaptureTopology.Presented topology = UsbCameraSource.cameraMicrophoneTopology(this, current);
-            RecoveryMicrophoneRoute.CameraAttachment attachment = current == null ? null
-                : new RecoveryMicrophoneRoute.CameraAttachment(current.toString(),
-                    topology != null && topology.hasCaptureInterface(),
-                    topology != null && topology.uniqueCaptureAttachment());
-            RecoveryMicrophoneRoute.Input target = route.next(inputs, attachment, now, force);
-            if (target == null) return;
-            boolean accepted = applyRecoveryMicrophone(target, actual);
-            route.applied(target, accepted, now);
-            if (!accepted) {
-                // If USB routing is temporarily refused, continue with the internal mic
-                // and retry the USB preference on the existing poll/device callbacks.
-                RecoveryMicrophoneRoute.Input fallback = route.fallback(inputs);
-                boolean fallbackAccepted = !fallback.equals(target) && applyRecoveryMicrophone(fallback, actual);
-                if (fallbackAccepted) route.fallbackApplied(fallback, true);
-                else if (!target.equals(RecoveryMicrophoneRoute.DEFAULT)
-                    && applyRecoveryMicrophone(RecoveryMicrophoneRoute.DEFAULT, actual))
-                    route.fallbackApplied(RecoveryMicrophoneRoute.DEFAULT, true);
-            }
-            if (!java.util.Objects.equals(before, route.accepted())) {
-                android.util.Log.i("PocketRoarMic", "Recovery microphone preference: " + recoveryMicrophoneDescription());
-                if (state == State.PUBLISHING) put("Microphone: " + recoveryMicrophoneDescription() + ".");
-            }
-        } catch (RuntimeException ignored) { /* A temporary routing query must not interrupt the stream. */ }
-    }
 
-    private String recoveryMicrophoneDescription() {
-        if (recoveryMic != null && recoveryMic.isMuted()) return "muted";
-        RecoveryMicrophoneRoute.Input input = recoveryMicRoute == null ? null : recoveryMicRoute.accepted();
-        if (input == null || input.kind() == RecoveryMicrophoneRoute.Kind.DEFAULT) return "Android default routing";
-        return input.kind() == RecoveryMicrophoneRoute.Kind.USB ? "USB camera input preferred" : "phone input preferred";
-    }
+    private void toggleRecoveryMicrophone() { if(streamService!=null)streamService.session().toggleRecoveryMicrophone(); }
 
-    private void stopRecoveryMicrophoneRouting() {
-        if (recoveryAudioManager != null && recoveryAudioCallback != null) {
-            try { recoveryAudioManager.unregisterAudioDeviceCallback(recoveryAudioCallback); }
-            catch (RuntimeException ignored) { }
-        }
-        recoveryAudioCallback = null;
-        recoveryAudioManager = null;
-        recoveryMicRoute = null;
-    }
-
-    private void toggleRecoveryMicrophone() {
-        MicrophoneSource audio = recoveryMic;
-        if (audio == null || state != State.PUBLISHING) return;
-        try {
-            if (audio.isMuted()) {
-                if (missingPermission()) { put("Microphone permission is required to resume audio."); return; }
-                audio.unMute();
-            } else audio.mute();
-            put(audio.isMuted() ? "Microphone muted." : "Microphone resumed (" + recoveryMicrophoneDescription() + ").");
-            controls();
-        } catch (RuntimeException ignored) { put("Could not change microphone state. Stop to end the stream."); }
-    }
-
-    private StableCameraCompositor createCameraBridge(int g, boolean recover, StreamPolicy.Output output) {
-        StableCameraCompositor.Observer observer = new StableCameraCompositor.Observer() {
-            boolean current() { return generation == g && cameraBridge != null && cameraRecovery != null && engine != null; }
-            @Override public void cameraPresented(CameraRecovery.Identity identity) {
-                if (!current()) return;
-                long now = android.os.SystemClock.elapsedRealtime();
-                if (!cameraRecovery.presented(identity, now)) {
-                    // A stale candidate is not an ingest failure: keep the existing output on slate.
-                    cameraBridge.showSlate(); return;
-                }
-                refreshRecoveryMicrophone(true);
-                if (state == State.PREVIEW) {
-                    ready(g, CameraProfile.forVendor(identity.vendor()).label() + " camera preview ready: " + output.resolutionLabel() + ".");
-                } else if (state == State.PUBLISHING) {
-                    recoveryKeyframe();
-                    put("USB camera restored on the same stream; microphone " + recoveryMicrophoneDescription() + ".");
-                    controls();
-                }
-            }
-            @Override public void slatePresented() {
-                if (!current() || state == State.PREVIEW) return;
-                if (state != State.PUBLISHING) {
-                    reset("USB camera lost before broadcasting. Connect again to restart."); return;
-                }
-                if (!recover) {
-                    reset("USB camera disconnected. Stream stopped; reconnect source. Recovery was not enabled."); return;
-                }
-                if (!cameraRecovery.cameraLost(true, android.os.SystemClock.elapsedRealtime())) {
-                    reset("Camera recovery timed out. Broadcast stopped."); return;
-                }
-                refreshRecoveryMicrophone(true);
-                recoveryKeyframe();
-                put("Camera disconnected. Sending reconnecting slate; microphone " + recoveryMicrophoneDescription() + ".");
-                controls();
-            }
-            @Override public void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
-                if (current()) {
-                    cameraRecovery.retired(attachment, permissionDenied, android.os.SystemClock.elapsedRealtime());
-                    if (permissionDenied) put("USB permission denied. Reconnect the camera to retry."
-                        + (state == State.PUBLISHING && recover ? " Broadcast remains on slate." : ""));
-                }
-            }
-            @Override public void failure(String ignored) {
-                if (current()) reset("Camera/slate output failed. Stream stopped safely.");
-            }
-        };
-        return recover ? StableCameraCompositor.experimental(true, ui, observer, output)
-            : StableCameraCompositor.forPortrait(ui, observer, output);
-    }
-
-    private void recoveryKeyframe() {
-        try { if (engine != null) engine.requestKeyframe(); } catch (RuntimeException ignored) {}
-    }
-
-    private void pollCameraRecovery(int g) {
-        StableCameraCompositor bridge = cameraBridge;
-        CameraRecovery recovery = cameraRecovery;
-        if (generation != g || bridge == null || recovery == null || engine == null) return;
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (recovery.expired(now)) {
-            reset(state == State.PREVIEW ? UsbCameraSource.inspect(this) + " No usable frame arrived. Reconnect and retry."
-                : "Camera recovery timed out after 20 minutes. Broadcast stopped."); return;
-        }
-        if (bridge.presented() == StableCameraCompositor.Phase.SLATE) {
-            CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(this);
-            if (recovery.canAttempt(candidate, bridge.candidatePending(), now)) {
-                try { if (!bridge.warmUsb(this, candidate, recovery.beginAttempt(candidate, now))) recovery.retired(now); }
-                catch (RuntimeException ignored) {
-                    // Local camera staging failure is recoverable. The compositor
-                    // separately reports fatal output errors via failure().
-                    recovery.retired(candidate, false, now);
-                    put("Could not stage USB camera yet. Continuing reconnecting slate.");
-                }
-            }
-        }
-        refreshRecoveryMicrophone(false);
-        ui.postDelayed(() -> pollCameraRecovery(g), CameraRecovery.POLL_MS);
-    }
-
-    private void ready(int g,String message) {
-        if (g != generation || state != State.PREVIEW) return;
-        state = State.READY;
-        put(message);
-        controls();
-        boolean startLab = pendingLabStart;
-        pendingLabStart = false;
-        if (startLab && labAvailable && mode() == StreamPolicy.Mode.LAB) requestStart();
-    }
     private void requestStart() {
-        if (state != State.READY || engine == null) return;
-        if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
-            put("Wait for a real USB camera preview before starting."); return;
+        if (sessionView.state() != StreamSession.State.READY || !sessionView.active()) return;
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            put("Allow notifications for the persistent broadcast Stop control, then tap Go Live again.");
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_PERMISSION);return;
         }
-        if (phoneCamera != null && !phoneCamera.readyNow()) {
-            reset("Phone camera preview is no longer ready. Connect source again."); return;
-        }
+        if(streamService==null || !streamService.session().canLaunch(sessionView.generation())) { put("Wait for an actual camera preview before starting."); return; }
         final StreamPolicy.Mode m = mode();
-        if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
+        if (sessionView.synthetic() && m != StreamPolicy.Mode.LAB) {
             put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
         }
         final String selectedServer = server.getText().toString();
@@ -1096,16 +807,16 @@ public final class MainActivity extends Activity {
         final String path;
         try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
-        final int g = generation;
+        final int g = sessionView.generation();
         if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends video and microphone audio to your channel; TikTok may make it public immediately. Destination support for the selected output is not independently verified." : getString(R.string.broadcast_privacy_confirmation))
                 + "\n\nOutput: " + displayedOutput().resolutionLabel() + ". Stop before changing orientation."
-                + (!activeRecoveryOptIn ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route."))
+                + (!sessionView.recover() ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
-                if (g != generation || state != State.READY || mode() != m
-                    || activeSynthetic || !selectedServer.equals(server.getText().toString())
+                if (g != sessionView.generation() || sessionView.state() != StreamSession.State.READY || mode() != m
+                    || sessionView.synthetic() || !selectedServer.equals(server.getText().toString())
                     || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
                 vault.save(m,selectedServer,selectedKey,labAvailable);
@@ -1113,154 +824,11 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void launch(int g,String path) {
-        if (g != generation || engine == null || state != State.READY) return;
-        if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
-            put("Camera preview is no longer ready. Connect again."); return;
-        }
-        if (phoneCamera != null && !phoneCamera.readyNow()) {
-            reset("Phone camera preview is no longer ready. Connect source again."); return;
-        }
-        state = State.CONNECTING;
-        everSent = false;
-        reportedBitrate = 0;
-        queueBytes = -1;
-        queueStatsAt = -1;
-        networkPressure = new NetworkPressureMonitor();
-        requestedBitrate = configuredBitrate;
-        requestedFps = StreamPolicy.FPS;
-        sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
-        sessionDiagnostics.device(lastDeviceSnapshot);
-        controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
-            ? new AdaptiveVideoBitrate(configuredBitrate) : null;
-        framePressure = controller == null ? null : new AdaptiveFramePressure();
-        put("Connecting. Not live yet.");
-        controls();
-        try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
-        ui.postDelayed(() -> {
-            if (generation == g && state == State.CONNECTING) reset("No ingest confirmation. Stream stopped.");
-        }, 12_000);
+        if(streamService==null || !activityResumed) { put("Return to the visible Studio before starting."); return; }
+        streamService.launchVisible(g,path,mode(),labAvailable && adaptive.isChecked());
     }
 
-    private ConnectChecker checker(int g) {
-        return new ConnectChecker() {
-            @Override public void onConnectionStarted(String ignored) {}
-            @Override public void onConnectionSuccess() {
-                ui.post(() -> {
-                    if (g != generation || state != State.CONNECTING) return;
-                    state = State.PUBLISHING;
-                    refreshRecoveryMicrophone(true);
-                    // The encoder may have started before RTMP publish acceptance. Ask for
-                    // a fresh IDR now instead of waiting for the next two-second GOP.
-                    try { engine.requestKeyframe(); } catch (RuntimeException ignored) {
-                        // Some hardware encoders ignore explicit requests; the fixed GOP
-                        // and existing bounded video watchdog remain the fallback.
-                    }
-                    lastVideoPackets = 0;
-                    lastVideoAt = android.os.SystemClock.elapsedRealtime();
-                    put("Ingest connected. Waiting for video packets.");
-                    controls();
-                    readMetrics(g);
-                });
-            }
-            @Override public void onConnectionFailed(String ignored) {
-                ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
-            }
-            @Override public void onNewBitrate(long bitrate) {
-                ui.post(() -> {
-                    if (g != generation) return;
-                    reportedBitrate = bitrate;
-                    if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
-                });
-            }
-            @Override public void onStreamingStats(StreamingStatsReport report) {
-                final long sampleAt = android.os.SystemClock.elapsedRealtime();
-                ui.post(() -> {
-                    if (g != generation || state != State.PUBLISHING || engine == null || sampleAt < queueStatsAt) return;
-                    queueBytes = report.getQueueBytesOut();
-                    queueStatsAt = sampleAt;
-                    if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
-                    if (controller == null) return;
-                    int next = controller.update(report);
-                    try {
-                        // The codec method has no positive acknowledgement; report this as a requested target.
-                        if (next != requestedBitrate) {
-                            engine.setVideoBitrateOnFly(next);
-                            requestedBitrate = next;
-                        }
-                        if (framePressure != null) {
-                            var c = engine.getStreamClient();
-                            int cadence = framePressure.update(queueBytes,requestedBitrate,c.getDroppedVideoFrames(),c.getDroppedAudioFrames());
-                            if (cadence != requestedFps) {
-                                engine.getGlInterface().forceFpsLimit(cadence);
-                                requestedFps = cadence;
-                            }
-                        }
-                    } catch (RuntimeException ignored) {
-                        controller = null;
-                        framePressure = null;
-                        put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
-                    } finally {
-                        if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate, requestedFps);
-                    }
-                });
-            }
-            @Override public void onDisconnect() {
-                ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
-            }
-            @Override public void onAuthError() {
-                ui.post(() -> { if (g == generation) reset("Ingest rejected access. Check the server URL and stream key."); });
-            }
-            @Override public void onAuthSuccess() {}
-        };
-    }
-
-    private void readMetrics(int g) {
-        if (g != generation || state != State.PUBLISHING || engine == null) return;
-        var client = engine.getStreamClient();
-        long sent = client.getSentVideoFrames();
-        long dropped = client.getDroppedVideoFrames();
-        long droppedAudio = client.getDroppedAudioFrames();
-        if (sessionDiagnostics != null) sessionDiagnostics.packets(sent, client.getSentAudioFrames(),
-            dropped, droppedAudio);
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (networkPressure != null) {
-            var previous = networkPressure.status();
-            var current = networkPressure.observe(now,queueStatsAt,queueBytes,requestedBitrate,dropped,droppedAudio);
-            if (sessionDiagnostics != null) sessionDiagnostics.networkPressure(current);
-            if (previous != current) renderMonitorBadge();
-        }
-        updateReliefControl();
-        if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
-        if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
-        if (sent > 0 && !everSent) {
-            everSent = true;
-            renderMonitorBadge();
-            if (cameraRecovery == null || !cameraRecovery.holding())
-                put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
-        }
-        stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
-            + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
-            + " kb/s  ·  Queue: " + (queueBytes < 0 || networkPressure == null || networkPressure.estimatedQueueMs() < 0
-                ? "—" : queueBytes / 1024 + " KiB") + "  ·  FPS cap: " + requestedFps
-            + "  ·  " + getString(pressureText()));
-        stats.setContentDescription(stats.getText());
-        ui.postDelayed(() -> readMetrics(g),1000);
-    }
-    private int pressureText() {
-        if (networkPressure == null) return R.string.network_status_unknown;
-        return switch (networkPressure.status()) {
-            case UNKNOWN -> R.string.network_status_unknown;
-            case CLEAR -> R.string.network_status_clear;
-            case CONGESTED -> R.string.network_status_pressure;
-            case AUDIO_DROPS -> R.string.network_status_audio_drops;
-        };
-    }
-    private int reliefTarget() {
-        // The private adaptive experiment owns its own bitrate and frame
-        // pressure changes. Never race it with a manual lower-target request.
-        if (state != State.PUBLISHING || engine == null || controller != null || networkPressure == null) return 0;
-        return networkPressure.lowerTarget(android.os.SystemClock.elapsedRealtime(),requestedBitrate);
-    }
+    private int reliefTarget() { return sessionView.reliefTarget(); }
     private void updateReliefControl() {
         if (reduceBitrate == null) return;
         int target = reliefTarget();
@@ -1269,61 +837,8 @@ public final class MainActivity extends Activity {
             : getString(R.string.network_reduce_video_bitrate);
         if (!label.contentEquals(reduceBitrate.getText())) reduceBitrate.setText(label);
     }
-    private void lowerVideoBitrate() {
-        int target = reliefTarget();
-        if (target <= 0 || networkPressure == null || engine == null) return;
-        try {
-            // RootEncoder's request has no positive hardware acknowledgment.
-            // No reconnect, audio modification or encoded packet deletion.
-            engine.setVideoBitrateOnFly(target);
-            requestedBitrate = target;
-            networkPressure.requested(android.os.SystemClock.elapsedRealtime());
-            if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate,requestedFps);
-            put(getString(R.string.network_lower_requested,target / 1000));
-        } catch (RuntimeException ignored) {
-            networkPressure.codecUnavailable();
-            put(getString(R.string.network_lower_failed));
-        }
-        updateReliefControl();
-    }
-    private void reset(String message) {
-        ++generation; // Late callbacks cannot revive a previous stream.
-        if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
-        RtmpStream old = engine;
-        engine = null;
-        activeOutput = null;
-        activeRecoveryOptIn = false;
-        stopRecoveryMicrophoneRouting();
-        if (cameraRecovery != null) cameraRecovery.close();
-        cameraRecovery = null;
-        cameraBridge = null;
-        phoneCamera = null;
-        pendingSourceChoice = null;
-        recoveryMic = null;
-        controller = null;
-        framePressure = null;
-        networkPressure = null;
-        queueStatsAt = -1;
-        state = State.STOPPED;
-        activeSynthetic = false;
-        pendingLabStart = false;
-        pendingStart = false;
-        if (old != null) {
-            try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
-            try { old.release(); } catch (RuntimeException ignored) {}
-        }
-        stats.setText("");
-        stats.setContentDescription(null);
-        // Stop never leaves a background chat page alive. The public handle and
-        // preference are retained, but this session's chat must be deliberately reopened.
-        showChat = false;
-        showSetup = true;
-        if (chat != null) chat.enabled(false);
-        configureWorkspace();
-        put(message);
-        controls();
-        if (preview != null && preview.getParent() instanceof View slot) slot.requestLayout();
-    }
+    private void lowerVideoBitrate() { if(streamService!=null)streamService.session().lowerVideoBitrate(); }
+    private void reset(String message) { if (streamService != null) streamService.session().reset(message); else put(message); }
     private void updateDeviceStatus() {
         if (lastDeviceSnapshot == null) return;
         DeviceReadiness.Alert alert = DeviceReadiness.alert(lastDeviceSnapshot, mode() == StreamPolicy.Mode.LAB);
@@ -1370,20 +885,48 @@ public final class MainActivity extends Activity {
         return getString(R.string.device_status, getString(link), battery, getString(heat));
     }
 
-    @Override protected void onStart() {
-        super.onStart();
-        workspaceResumed = true;
-        configureWorkspace();
-        ui.removeCallbacks(pollDeviceStatus);
-        pollDeviceStatus.run();
+    private void attachSessionPreview() {
+        if(streamService!=null && workspaceResumed && preview.getHolder().getSurface().isValid())
+            streamService.session().attachPreview(previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
-
+    private void onSessionView(StreamSession.View next) {
+        StreamSession.View old=sessionView; sessionView=next;
+        if(next.state()==StreamSession.State.STOPPED && old.active()) {
+            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=true;
+            if(chat!=null)chat.enabled(false);
+        }
+        if(!next.message().isEmpty())put(next.message());
+        if(!next.metrics().isEmpty() || next.state()==StreamSession.State.STOPPED){stats.setText(next.metrics());stats.setContentDescription(next.metrics());}
+        configureWorkspace();controls();
+        if(old.state()!=StreamSession.State.READY && next.state()==StreamSession.State.READY && pendingLabStart && workspaceResumed) {
+            pendingLabStart=false;ui.post(() -> { if(workspaceResumed && mode()==StreamPolicy.Mode.LAB)requestStart(); });
+        }
+        if(preview.getParent() instanceof View slot && old.output()!=next.output())slot.requestLayout();
+    }
+    private final android.content.ServiceConnection streamConnection=new android.content.ServiceConnection() {
+        @Override public void onServiceConnected(android.content.ComponentName name,android.os.IBinder binder) {
+            if(!workspaceResumed)return;
+            streamService=((StreamForegroundService.LocalBinder)binder).service();
+            forcePreviewLayout=true;
+            if(streamService.session().activeBroadcast()) showSetup=false;
+            streamService.attachListener(sessionListener);
+            streamService.session().visible(activityResumed);
+            forcePreviewLayout=false;
+            attachSessionPreview();
+        }
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {streamService=null;onSessionView(StreamSession.View.idle());}
+    };
+    @Override protected void onStart() {
+        super.onStart();workspaceResumed=true;configureWorkspace();
+        serviceBound=bindService(new Intent(this,StreamForegroundService.class),streamConnection,BIND_AUTO_CREATE);
+        ui.removeCallbacks(pollDeviceStatus);pollDeviceStatus.run();
+    }
+    @Override protected void onResume(){super.onResume();activityResumed=true;if(streamService!=null)streamService.session().visible(true);}
+    @Override protected void onPause(){activityResumed=false;if(streamService!=null)streamService.session().visible(false);super.onPause();}
     @Override protected void onStop() {
-        workspaceResumed = false;
-        if (chat != null) chat.enabled(false);
-        ui.removeCallbacks(pollDeviceStatus);
-        pendingLabStart = false;
-        if (engine != null) reset("App left the foreground. Stream stopped.");
+        workspaceResumed=false;if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
+        if(streamService!=null){streamService.detachListener(sessionListener);streamService.session().detachPreview(previewOwner);streamService=null;}
+        if(serviceBound){unbindService(streamConnection);serviceBound=false;}
         super.onStop();
     }
 }

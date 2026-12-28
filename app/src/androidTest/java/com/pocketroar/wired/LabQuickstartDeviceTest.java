@@ -30,6 +30,7 @@ public final class LabQuickstartDeviceTest {
         boolean stress=fixture!=0;
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
+        if(android.os.Build.VERSION.SDK_INT>=33) inst.getUiAutomation().grantRuntimePermission(inst.getTargetContext().getPackageName(),android.Manifest.permission.POST_NOTIFICATIONS);
         assertNotNull(LabDefaults.validated(true,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY));
         if ("true".equals(InstrumentationRegistry.getArguments().getString("lab_loopback_required"))) {
             assertTrue("Host harness requires disposable loopback server",
@@ -136,7 +137,7 @@ public final class LabQuickstartDeviceTest {
             });
         }finally{inst.runOnMainSync(a::finish);}
     }
-    private static Object field(MainActivity a,String name){try{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(a);}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
+    private static Object field(MainActivity a,String name){try{Field f=MainActivity.class.getDeclaredField("streamService");f.setAccessible(true);StreamForegroundService service=(StreamForegroundService)f.get(a);assertNotNull(service);Field state=StreamSession.class.getDeclaredField(name);state.setAccessible(true);return state.get(service.session());}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
     private static List<View> views(MainActivity a){List<View> out=new ArrayList<>();collect(a.getWindow().getDecorView(),out);return out;}
     private static void collect(View v,List<View> out){out.add(v);if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),out);}
     private static Button button(MainActivity a,String label){for(View v:views(a))if(v instanceof Button b&&b.getText().toString().equalsIgnoreCase(label))return b;throw new AssertionError(label);}
