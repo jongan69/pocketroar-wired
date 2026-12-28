@@ -7,11 +7,12 @@ record CameraProfile(String label, int width, int height) {
     static final int SONY_VENDOR = 0x054c;
 
     static CameraProfile forVendor(int vendorId) {
-        // Preserve the physically qualified Sony path. DJI Pocket 4P documents
-        // 1080p30 landscape webcam output; other UVC cameras are experimental.
+        // Keep Sony's physically qualified 720p path and start unknown UVC
+        // devices at the same lower-bandwidth output dimensions. An advertised
+        // 1080p-only device is still eligible through the negotiated plan.
         return vendorId == SONY_VENDOR
             ? new CameraProfile("Sony", 1280, 720)
-            : new CameraProfile("UVC camera (experimental)", 1920, 1080);
+            : new CameraProfile("UVC camera (experimental)", 1280, 720);
     }
 
     /** Exact advertised MJPEG landscape capture modes, output encoder remains 720p30. */
@@ -22,18 +23,45 @@ record CameraProfile(String label, int width, int height) {
         }
     }
 
-    Mode recoveryMode(List<Mode> advertised, Mode opened) {
-        // Only this attachment's own advertised 30-fps MJPEG modes are eligible.
-        // Keep a valid already-open mode without changing USB streaming; otherwise
-        // prefer its initial profile, 720p bandwidth, then a bounded landscape mode.
+    /** A finite per-attachment plan. No mode from a previous device is carried forward. */
+    record Plan(Mode first, Mode fallback) {}
+
+    Plan plan(List<Mode> advertised, Mode opened) {
         Mode preferred = new Mode(width, height, StreamPolicy.FPS);
-        Mode output = new Mode(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS);
-        if (advertised.isEmpty()) return preferred.equals(opened) ? opened : null;
-        if (opened != null && opened.safe() && advertised.contains(opened)) return opened;
-        if (advertised.contains(preferred)) return preferred;
-        if (advertised.contains(output)) return output;
-        return advertised.stream().filter(Mode::safe)
-            .max(java.util.Comparator.comparingInt(m -> m.width() * m.height())).orElse(null);
+        List<Mode> safe = advertised.stream().filter(Mode::safe).distinct().collect(java.util.stream.Collectors.toList());
+        if (advertised.isEmpty()) return preferred.equals(opened) ? new Plan(opened, null) : null;
+        if (safe.isEmpty()) return null;
+        // Prefer output-sized capture even if the native library defaulted to 1080p.
+        // If unavailable, keep the actual opened safe advertised mode; otherwise
+        // choose the largest at-or-below output, then the smallest available above.
+        java.util.Comparator<Mode> pixels = java.util.Comparator.comparingInt(m -> m.width() * m.height());
+        Mode first = safe.contains(preferred) ? preferred
+            : opened != null && opened.safe() && safe.contains(opened) ? opened
+            : safe.stream().filter(m -> m.width() <= preferred.width()).max(pixels)
+                .orElseGet(() -> safe.stream().min(pixels).orElseThrow());
+        Mode fallback = safe.stream().filter(m -> !m.equals(first) && m.width() < first.width()).max(pixels)
+            .orElseGet(() -> safe.stream().filter(m -> !m.equals(first)).min(pixels).orElse(null));
+        return new Plan(first, fallback);
+    }
+
+    Mode recoveryMode(List<Mode> advertised, Mode opened) {
+        Plan result = plan(advertised, opened);
+        return result == null ? null : result.first();
+    }
+
+    /** Only one retry and no late witness from an invalidated preview epoch. */
+    static final class ModeAttempt {
+        private final Plan plan;
+        private int epoch = 1;
+        ModeAttempt(Plan plan) { this.plan = plan; }
+        int epoch() { return epoch; }
+        Mode current() { return epoch == 1 ? plan.first() : plan.fallback(); }
+        boolean accepts(int witness) { return current() != null && epoch == witness; }
+        boolean advance() {
+            if (epoch != 1 || plan.fallback() == null) return false;
+            epoch++;
+            return true;
+        }
     }
 
     boolean matches(int width, int height, int fps) {

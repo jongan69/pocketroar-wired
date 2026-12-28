@@ -80,7 +80,7 @@ See Sony's [A6700 USB Streaming specifications](https://helpguide.sony.net/ilc/2
 
 ### DJI Osmo Pocket 4P (experimental)
 
-DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrait modes. Connect a single camera with a USB data cable, select Webcam mode, and start a preview. The experimental non-Sony UVC profile requests 1080p30 MJPEG while the encoder remains 720p30. The owner confirmed camera preview worked on the Moto. Independent transport, negotiated input format, framing, audio and long-run reliability remain unverified. A USB 3-capable phone/cable does not guarantee 4K platform output. See [DJI’s Pocket 4P FAQ](https://www.dji.com/uk/osmo-pocket-4p/faq?set_region=GB).
+DJI documents landscape 1080p and 4K webcam output at 24/25/30 fps, plus portrait modes. Connect a single camera with a USB data cable, select Webcam mode, and start a preview. The experimental UVC path requests lower-bandwidth 720p30 MJPEG initially, then uses the exact camera’s advertised safe landscape modes and library mode readback. A camera advertising only 1080p30 MJPEG can still be opened at that mode while the encoder keeps its session dimensions. One alternate advertised mode may be tried before admission if no real frames arrive. The owner confirmed camera preview worked on the Moto. Independent transport, negotiated input format, framing, audio and long-run reliability remain unverified. A USB 3-capable phone/cable does not guarantee 4K platform output. See [DJI’s Pocket 4P FAQ](https://www.dji.com/uk/osmo-pocket-4p/faq?set_region=GB).
 
 ### TikTok LIVE eligibility
 
