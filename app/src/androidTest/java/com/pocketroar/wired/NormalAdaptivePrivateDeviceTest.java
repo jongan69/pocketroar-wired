@@ -45,7 +45,7 @@ public final class NormalAdaptivePrivateDeviceTest {
             await("bound idle workspace", 10_000, () -> check(inst, () -> field(a,"streamService") != null && button(a,"Settings").isEnabled()));
             inst.runOnMainSync(() -> {
                 button(a,"Settings").performClick();
-                for (View v : views(a)) if (v instanceof Spinner s && s.getCount()==4 && "Private Wi-Fi lab".equals(s.getItemAtPosition(2))) s.setSelection(2);
+                DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(a),"Private Wi-Fi lab");
                 ((Spinner)a.findViewById(R.id.stream_output_orientation)).setSelection(StreamPolicy.Output.LANDSCAPE.ordinal());
                 qualityPrior[0]=((Spinner)field(a,"quality")).getSelectedItemPosition();
                 ((Spinner)field(a,"quality")).setSelection(1);

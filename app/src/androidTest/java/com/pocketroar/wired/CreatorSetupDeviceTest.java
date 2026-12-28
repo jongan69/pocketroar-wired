@@ -25,27 +25,26 @@ public final class CreatorSetupDeviceTest {
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
-                Spinner platform = platform(views);
+                Spinner platform = DestinationSelectionTestSupport.platform(a);
                 assertEquals("Kick", platform.getItemAtPosition(0));
-                assertEquals("TikTok LIVE · experimental", platform.getItemAtPosition(3));
-                platform.setSelection(0);
+                DestinationSelectionTestSupport.choose(platform,"Kick");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
-                Spinner platform = platform(views);
+                Spinner platform = DestinationSelectionTestSupport.platform(a);
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertEquals(2,fields.size());
                 assertTrue(draftButton(a, views).isShown());
                 assertTrue(draftButton(a, views).isEnabled());
                 fields.get(0).setText("https://invalid.example");
                 fields.get(1).setText("fake_test_value");
-                platform.setSelection(3);
+                DestinationSelectionTestSupport.choose(platform,"TikTok LIVE · experimental");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
-                assertEquals(3,platform(views).getSelectedItemPosition());
+                assertEquals("TikTok LIVE · experimental",DestinationSelectionTestSupport.platform(a).getSelectedItem());
                 assertFalse(draftButton(a, views).isShown());
                 List<EditText> fields = views.stream().filter(v -> v instanceof EditText).map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertNotEquals("https://invalid.example",fields.get(0).getText().toString());
@@ -54,6 +53,27 @@ public final class CreatorSetupDeviceTest {
                     .anyMatch(t -> t.contains("eligible LIVE Center")));
                 assertTrue(views.stream().filter(v -> v instanceof Button).map(v -> (Button)v)
                     .anyMatch(b -> b.getText().toString().equals("Go live") && !b.isEnabled()));
+            });
+            inst.runOnMainSync(() -> DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(a),"YouTube"));
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
+                assertTrue(views.stream().filter(v -> v instanceof TextView).map(v -> ((TextView)v).getText().toString())
+                    .anyMatch(t -> t.contains("primary RTMPS URL") && t.contains("chat there")));
+                List<EditText> fields = views.stream().filter(EditText.class::isInstance).map(EditText.class::cast).collect(java.util.stream.Collectors.toList());
+                fields.get(0).setText("rtmps://a.rtmps.youtube.com/live2");
+                fields.get(1).setText("disposable_youtube_ui_marker");
+                DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(a),"Twitch");
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(() -> {
+                List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
+                List<EditText> fields = views.stream().filter(EditText.class::isInstance).map(EditText.class::cast).collect(java.util.stream.Collectors.toList());
+                assertNotEquals("disposable_youtube_ui_marker",fields.get(1).getText().toString());
+                assertTrue(views.stream().filter(v -> v instanceof TextView).map(v -> ((TextView)v).getText().toString())
+                    .anyMatch(t -> t.contains("Stream Manager") && t.contains("not yet qualified")));
+                assertFalse(a.findViewById(R.id.show_chat).isShown());
+                assertEquals("Twitch",DestinationSelectionTestSupport.platform(a).getSelectedItem());
             });
         } finally {
             inst.runOnMainSync(a::finish);
@@ -69,10 +89,7 @@ public final class CreatorSetupDeviceTest {
             .findFirst().orElseThrow();
     }
 
-    private static Spinner platform(List<View> views) {
-        return views.stream().filter(v -> v instanceof Spinner).map(v ->(Spinner)v)
-            .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();
-    }
+
     private static void collect(View view,List<View> views) {
         views.add(view);
         if (view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) collect(group.getChildAt(i),views);

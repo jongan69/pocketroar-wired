@@ -141,7 +141,7 @@ public final class ForegroundContinuityDeviceTest {
             // entry/exit controls, rather than starting from hidden controls.
             if (settings != null && "Settings".contentEquals(settings.getText()) && settings.isShown())
                 settings.performClick();
-            platform(a).setSelection(2);
+            DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
             ((Spinner) a.findViewById(R.id.stream_output_orientation)).setSelection(StreamPolicy.Output.LANDSCAPE.ordinal());
             for (View v : views(a)) if (v instanceof CheckBox c) {
                 if (c.getText().toString().contains("Synthetic video")) c.setChecked(true);
@@ -219,9 +219,7 @@ public final class ForegroundContinuityDeviceTest {
         });
     }
     private static Spinner platform(MainActivity a) {
-        return views(a).stream().filter(Spinner.class::isInstance).map(Spinner.class::cast)
-            .filter(s -> s.getCount() == 4 && "Private Wi-Fi lab".equals(s.getItemAtPosition(2)))
-            .findFirst().orElseThrow();
+        return DestinationSelectionTestSupport.platform(a);
     }
     private static Button button(MainActivity a, String label) {
         return views(a).stream().filter(Button.class::isInstance).map(Button.class::cast)

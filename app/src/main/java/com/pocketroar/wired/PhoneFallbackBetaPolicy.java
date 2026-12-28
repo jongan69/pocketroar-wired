@@ -9,7 +9,10 @@ final class PhoneFallbackBetaPolicy {
             && !synthetic && recovery && rearAvailable && api>=30;
     }
     static boolean allowedDestination(boolean ownerPublicBeta,StreamPolicy.Mode mode) {
-        return mode!=null && (mode==StreamPolicy.Mode.LAB || ownerPublicBeta);
+        // The new named YouTube/Twitch profiles are not provider-qualified yet.
+        // Adding a profile must not silently extend the separately held owner beta.
+        return mode==StreamPolicy.Mode.LAB || (ownerPublicBeta &&
+            (mode==StreamPolicy.Mode.KICK || mode==StreamPolicy.Mode.CUSTOM || mode==StreamPolicy.Mode.TIKTOK));
     }
     static boolean canPromote(boolean engineering,boolean ownerPublicBeta,boolean requested,
             boolean expresslyConfirmed,StreamPolicy.Mode mode,int api) {

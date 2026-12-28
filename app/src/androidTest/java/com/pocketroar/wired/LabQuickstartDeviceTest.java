@@ -43,7 +43,7 @@ public final class LabQuickstartDeviceTest {
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 button(a,"Settings").performClick();
-                for(View v:views(a))if(v instanceof Spinner s&&s.getCount()==4&&"Kick".equals(s.getItemAtPosition(0)))s.setSelection(2);
+                DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(a),"Private Wi-Fi lab");
                 for(View v:views(a))if(v instanceof CheckBox c) {
                     if(c.getText().toString().contains("Synthetic video")) c.setChecked(true);
                     if(c.getText().toString().startsWith("Adaptive video bitrate")) c.setChecked(false);

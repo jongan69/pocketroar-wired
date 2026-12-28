@@ -7,8 +7,9 @@ public class PhoneFallbackBetaPolicyTest {
         for(var mode:StreamPolicy.Mode.values()) if(mode!=StreamPolicy.Mode.LAB) {
             assertFalse(PhoneFallbackBetaPolicy.canOffer(true,false,mode,StreamSourceChoice.USB,false,true,true,36));
             assertFalse(PhoneFallbackBetaPolicy.canPromote(true,false,true,true,mode,36));
-            assertTrue(PhoneFallbackBetaPolicy.canOffer(true,true,mode,StreamSourceChoice.USB,false,true,true,36));
-            assertTrue(PhoneFallbackBetaPolicy.canPromote(true,true,true,true,mode,36));
+            boolean previouslyOffered=mode==StreamPolicy.Mode.KICK || mode==StreamPolicy.Mode.CUSTOM || mode==StreamPolicy.Mode.TIKTOK;
+            assertEquals(previouslyOffered,PhoneFallbackBetaPolicy.canOffer(true,true,mode,StreamSourceChoice.USB,false,true,true,36));
+            assertEquals(previouslyOffered,PhoneFallbackBetaPolicy.canPromote(true,true,true,true,mode,36));
             assertFalse(PhoneFallbackBetaPolicy.canPromote(false,true,true,true,mode,36));
             assertFalse(PhoneFallbackBetaPolicy.canPromote(true,true,true,false,mode,36));
         }

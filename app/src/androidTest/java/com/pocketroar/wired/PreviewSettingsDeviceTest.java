@@ -24,7 +24,7 @@ public final class PreviewSettingsDeviceTest {
             inst.runOnMainSync(() -> {
                 button(a,"Settings").performClick();
                 initial[0] = platform(a).getSelectedItemPosition();
-                platform(a).setSelection(2);
+                DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
                 views(a).stream().filter(v -> v instanceof CheckBox c && c.getText().toString().contains("Synthetic video"))
                     .map(v -> (CheckBox)v).findFirst().orElseThrow().setChecked(true);
                 button(a,"Back to home").performClick();
@@ -49,7 +49,7 @@ public final class PreviewSettingsDeviceTest {
                 assertTrue(button(a,"Stop").isEnabled());
                 assertFalse(button(a,"Connect source").isEnabled());
                 assertFalse(button(a,"Choose graphic").isEnabled());
-                platform(a).setSelection(0);
+                DestinationSelectionTestSupport.choose(platform(a),"Kick");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
@@ -62,7 +62,7 @@ public final class PreviewSettingsDeviceTest {
                 assertTrue(fields.stream().noneMatch(View::isShown));
                 fields.get(0).setText("rtmps://placeholder.invalid");
                 fields.get(1).setText("preview_test_only");
-                platform(a).setSelection(2);
+                DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
@@ -77,8 +77,7 @@ public final class PreviewSettingsDeviceTest {
         } finally { inst.runOnMainSync(a::finish); }
     }
     private static Spinner platform(MainActivity a) {
-        return views(a).stream().filter(v -> v instanceof Spinner).map(v -> (Spinner)v)
-            .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();
+        return DestinationSelectionTestSupport.platform(a);
     }
     private static Button button(MainActivity a,String label) {
         return views(a).stream().filter(v -> v instanceof Button).map(v -> (Button)v)
