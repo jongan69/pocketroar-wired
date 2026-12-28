@@ -56,7 +56,7 @@ public final class StreamForegroundService extends Service {
     /** Called only by the bound visible Activity after explicit user confirmation.
      * Android enforces background/while-in-use eligibility. No Intent carries credentials.
      */
-    void launchVisible(int generation,String endpoint,StreamPolicy.Mode mode,boolean adaptive){
+    void launchVisible(int generation,String endpoint,StreamPolicy.Mode mode,boolean normalAdaptive,boolean labAdaptive){
         if(foreground || !session.canLaunch(generation))return;
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){session.reset("Enable the persistent broadcast notification before starting.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED || checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){session.reset("Camera and microphone permissions are required before starting.");return;}
@@ -81,7 +81,7 @@ public final class StreamForegroundService extends Service {
             streamWakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketRoar:ActiveBroadcast");
             streamWakeLock.setReferenceCounted(false);streamWakeLock.acquire();
             ui.post(devicePoll);
-            session.launch(generation,endpoint,mode,adaptive);
+            session.launch(generation,endpoint,mode,normalAdaptive,labAdaptive);
             if(!session.activeBroadcast())finishForeground();
         } catch(RuntimeException denied){session.reset("Android could not start the visible broadcast service. Connect and start again while the app is visible.");finishForeground();}
     }

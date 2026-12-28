@@ -310,17 +310,17 @@ public final class MainActivity extends Activity {
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
         adaptive = new CheckBox(this);
-        adaptive.setText("Adaptive video bitrate (pending live integration)");
+        adaptive.setText("Adaptive video bitrate");
         adaptive.setTextSize(13);
         adaptive.setTextColor(TEXT);
         adaptive.setMinimumHeight(dp(48));
         adaptive.setChecked(safety.adaptiveBitrate());
-        adaptive.setEnabled(false); // Enabled only with the separately reviewed live controller.
+        adaptive.setEnabled(true);
         adaptive.setOnCheckedChangeListener((v, checked) -> {
             if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
         });
         options.addView(adaptive);
-        addSpaced(options,studio.text("Normal-session preference. This isolated build still uses manual bitrate reduction until the live controller is integrated.",12,SECONDARY),5);
+        addSpaced(options,studio.text("Automatically adjusts video bitrate from actual sender pressure. Keeps audio and frame rate unchanged.",12,SECONDARY),5);
         labAdaptive = new CheckBox(this);
         labAdaptive.setText("Adaptive bitrate and cadence (private lab experiment)");
         labAdaptive.setTextSize(13);
@@ -332,7 +332,7 @@ public final class MainActivity extends Activity {
         });
         labAdaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(labAdaptive);
-        if (labAvailable) addSpaced(options,studio.text("Private lab only. Cadence changes are never applied to normal broadcasts by this option.",12,SECONDARY),5);
+        if (labAvailable) addSpaced(options,studio.text("Private lab only. This separate experiment supersedes the normal video-only controller on the private receiver; never affects normal broadcasts.",12,SECONDARY),5);
         // Manual in-session lower target, independent of the private ABR lab.
         reduceBitrate = button(getString(R.string.network_reduce_video_bitrate));
         reduceBitrate.setId(R.id.reduce_video_bitrate);
@@ -797,7 +797,7 @@ public final class MainActivity extends Activity {
         quickLab.setEnabled(streamService!=null && labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || sessionView.state() == StreamSession.State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
-        adaptive.setEnabled(false);
+        adaptive.setEnabled(idle);
         labAdaptive.setEnabled(idle && labAvailable && mode() == StreamPolicy.Mode.LAB);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
@@ -906,7 +906,7 @@ public final class MainActivity extends Activity {
     }
     private void launch(int g,String path) {
         if(streamService==null || !activityResumed) { put("Return to the visible Studio before starting."); return; }
-        streamService.launchVisible(g,path,mode(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked());
+        streamService.launchVisible(g,path,mode(),adaptive.isChecked(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked());
     }
 
     private int reliefTarget() { return sessionView.reliefTarget(); }

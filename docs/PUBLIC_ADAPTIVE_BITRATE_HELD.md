@@ -39,5 +39,4 @@ reconnect policy, no-frame watchdog or actual platform playback status.
 4. Repeat representative cameras, orientation and Wi-Fi/cellular changes.
    Never classify sensor telemetry alone as receiver success.
 
-No default/public runtime wiring, provider traffic, phone mutation or
-external release was performed in this isolated source worktree.
+The combined owner engineering build wires the normal video-only controller from the persisted Adaptive video bitrate preference (default on). It can be exercised against an explicitly selected private lab endpoint with the aggressive private Lab Adaptive experiment off; the aggressive experiment takes precedence only when separately selected. Neither normal policy nor its disabled-after-error instance can race manual relief. Physical receiver qualification remains outstanding; no public provider traffic, phone mutation or release was performed in this source worktree.

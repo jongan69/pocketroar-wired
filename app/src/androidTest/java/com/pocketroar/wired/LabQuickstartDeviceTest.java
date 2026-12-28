@@ -42,10 +42,12 @@ public final class LabQuickstartDeviceTest {
         try{
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
+                button(a,"Settings").performClick();
                 for(View v:views(a))if(v instanceof Spinner s&&s.getCount()==4&&"Kick".equals(s.getItemAtPosition(0)))s.setSelection(2);
                 for(View v:views(a))if(v instanceof CheckBox c) {
                     if(c.getText().toString().contains("Synthetic video")) c.setChecked(true);
-                    if(c.getText().toString().contains("Adaptive bitrate")) c.setChecked(useAdaptive);
+                    if(c.getText().toString().equals("Adaptive video bitrate")) c.setChecked(false);
+                    if(c.getText().toString().contains("Adaptive bitrate and cadence")) c.setChecked(useAdaptive);
                 }
             });
             inst.waitForIdleSync();
@@ -55,8 +57,15 @@ public final class LabQuickstartDeviceTest {
                 assertEquals(2,fields.size());
                 assertTrue("Private fixture server was not selected", BuildConfig.WIRED_LAB_SERVER.equals(fields.get(0).getText().toString()));
                 assertTrue("Private fixture key was not selected", BuildConfig.WIRED_LAB_KEY.equals(fields.get(1).getText().toString()));
-                button(a,"Connect & start private test").performClick();
+                button(a,"Back to home").performClick();
             });
+            long visibleUntil=SystemClock.uptimeMillis()+8_000;boolean[] quickReady={false};
+            while(SystemClock.uptimeMillis()<visibleUntil&&!quickReady[0]){
+                inst.waitForIdleSync();inst.runOnMainSync(()->quickReady[0]=button(a,"Connect & start private test").isShown() && button(a,"Connect & start private test").isEnabled());
+                if(!quickReady[0])SystemClock.sleep(100);
+            }
+            assertTrue("Private fixture can start from Home",quickReady[0]);
+            inst.runOnMainSync(()->button(a,"Connect & start private test").performClick());
             long deadline=SystemClock.uptimeMillis()+22_000;
             boolean[] received={false};
             while(SystemClock.uptimeMillis()<deadline&&!received[0]){

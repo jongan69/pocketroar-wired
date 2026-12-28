@@ -55,6 +55,7 @@ final class StreamSession {
     private AudioManager recoveryAudioManager;
     private AudioDeviceCallback recoveryAudioCallback;
     private AdaptiveVideoBitrate controller;
+    private PublicAdaptiveVideoBitrate publicAbr;
     private AdaptiveFramePressure framePressure;
     private NetworkPressureMonitor networkPressure;
     private SessionDiagnostics sessionDiagnostics;
@@ -357,7 +358,7 @@ final class StreamSession {
         controls();
     }
 
-    void launch(int g,String path,StreamPolicy.Mode mode,boolean adaptive) {
+    void launch(int g,String path,StreamPolicy.Mode mode,boolean normalAdaptive,boolean labAdaptive) {
         if (g != generation || engine == null || state != State.READY) return;
         if (cameraBridge != null && !cameraBridge.cameraAvailable()) {
             put("Camera preview is no longer ready. Connect again."); return;
@@ -376,8 +377,11 @@ final class StreamSession {
         requestedFps = StreamPolicy.FPS;
         sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
         sessionDiagnostics.device(lastDeviceSnapshot);
-        controller = mode() == StreamPolicy.Mode.LAB && adaptive
+        controller = mode() == StreamPolicy.Mode.LAB && labAdaptive
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
+        // Normal video-only policy is also eligible on an explicitly selected private
+        // lab endpoint with the distinct aggressive experiment disabled.
+        publicAbr = normalAdaptive && controller==null ? new PublicAdaptiveVideoBitrate(configuredBitrate) : null;
         framePressure = controller == null ? null : new AdaptiveFramePressure();
         put("Connecting. Not live yet.");
         controls();
@@ -425,6 +429,22 @@ final class StreamSession {
                     queueBytes = report.getQueueBytesOut();
                     queueStatsAt = sampleAt;
                     if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
+                    if (publicAbr != null) {
+                        var c = engine.getStreamClient();
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        int next = publicAbr.observe(now,sampleAt,queueBytes,report.getBitrate(),
+                            c.getSentVideoFrames(),c.getDroppedVideoFrames(),c.getDroppedAudioFrames());
+                        if(next!=0) {
+                            try {
+                                engine.setVideoBitrateOnFly(next);
+                                publicAbr.applied(now,next);requestedBitrate=next;
+                            } catch(RuntimeException ignored) {
+                                publicAbr.codecUnavailable();
+                                put("Adaptive bitrate unavailable on this encoder; continuing at the last requested setting.");
+                            } finally {if(sessionDiagnostics!=null)sessionDiagnostics.request(requestedBitrate,requestedFps);}
+                        }
+                        return; // Never combine ordinary video-only and lab cadence controllers.
+                    }
                     if (controller == null) return;
                     int next = controller.update(report);
                     try {
@@ -506,7 +526,7 @@ final class StreamSession {
     int reliefTarget() {
         // The private adaptive experiment owns its own bitrate and frame
         // pressure changes. Never race it with a manual lower-target request.
-        if (state != State.PUBLISHING || engine == null || controller != null || networkPressure == null) return 0;
+        if (state != State.PUBLISHING || engine == null || controller != null || publicAbr != null || networkPressure == null) return 0;
         return networkPressure.lowerTarget(android.os.SystemClock.elapsedRealtime(),requestedBitrate);
     }
 
@@ -543,6 +563,7 @@ final class StreamSession {
         actualCamera=null; activeSource=null; activeMode=null; previewAttached=false; previewOwnership.clear();
         recoveryMic = null;
         controller = null;
+        publicAbr = null;
         framePressure = null;
         networkPressure = null;
         queueStatsAt = -1;
