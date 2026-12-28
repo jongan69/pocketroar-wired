@@ -11,7 +11,7 @@ final class PhoneFallbackCoordinator {
     enum Source { PHONE, USB }
     enum Action { NONE, START_PHONE, START_USB, RETIRE_INPUT, STOP_RECOVERY }
     enum State { SLATE, STARTING, PRESENTED, RETIRING, CLOSED }
-    record Environment(boolean publishing, boolean activityVisible, boolean cameraPermission,
+    record Environment(boolean publishing, boolean phoneOpenAuthorized, boolean cameraPermission,
         boolean cameraForegroundType, boolean phoneBackAvailable, CameraRecovery.Identity usb,
         boolean usbPermission) {}
     record Decision(Action action, long epoch, Source source, CameraRecovery.Identity usb, long timeoutMs) {
@@ -25,11 +25,13 @@ final class PhoneFallbackCoordinator {
     private long epoch, attemptDeadline, nextUsb, nextPhone;
     private boolean expired;
 
-    PhoneFallbackCoordinator(boolean consent, long now, long deadline) {
-        if (now < 0 || deadline <= now || deadline - now > CameraRecovery.MAX_HOLD_MS)
+    PhoneFallbackCoordinator(boolean consent, long now, long deadline) { this(consent,now,deadline,0); }
+    PhoneFallbackCoordinator(boolean consent, long now, long deadline,long previousEpoch) {
+        if (previousEpoch < 0 || previousEpoch > Long.MAX_VALUE-1_000_000 || now < 0 || deadline <= now || deadline - now > CameraRecovery.MAX_HOLD_MS)
             throw new IllegalArgumentException("Bounded active recovery window required");
         this.consent = consent;
         this.deadline = deadline;
+        this.epoch = previousEpoch;
     }
     State state() { return state; }
     Source source() { return current; }
@@ -53,7 +55,9 @@ final class PhoneFallbackCoordinator {
 
         boolean usbEligible = env.usb != null && env.usbPermission && now >= nextUsb;
         boolean phonePermitted = consent && env.cameraPermission && env.cameraForegroundType && env.phoneBackAvailable;
-        boolean mayOpenPhone = phonePermitted && env.activityVisible && now >= nextPhone;
+        boolean mayOpenPhone = PhoneFallbackPolicy.afterWiredLoss(consent,true,true,env.publishing,
+            env.phoneOpenAuthorized,env.cameraPermission,env.phoneBackAvailable,now>=deadline)
+            == PhoneFallbackPolicy.Decision.PHONE_BACK && env.cameraForegroundType && now >= nextPhone;
         if (state == State.STARTING || state == State.PRESENTED) {
             if (state == State.STARTING && now >= attemptDeadline) return retireWithCooldown(now);
             if (current == Source.PHONE && (!phonePermitted || usbEligible)) return retireWithCooldown(now);

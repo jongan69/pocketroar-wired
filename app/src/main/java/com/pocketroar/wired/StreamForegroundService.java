@@ -28,7 +28,7 @@ public final class StreamForegroundService extends Service {
     private final LocalBinder binder=new LocalBinder();
     private StreamSession session;
     private Consumer<StreamSession.View> listener;
-    private boolean foreground;
+    private boolean foreground, fallbackTypeRequested, notifiedPhone;
     private PowerManager.WakeLock streamWakeLock;
     private StreamSession.State notifiedState;
     private DeviceStatusReader deviceReader;
@@ -38,8 +38,8 @@ public final class StreamForegroundService extends Service {
         super.onCreate();deviceReader=new DeviceStatusReader(this);
         session=new StreamSession(getApplicationContext(),new StreamSession.Owner(){
             public void changed(StreamSession.View view){
-                if(foreground && view.state()!=StreamSession.State.STOPPED && notifiedState!=view.state()){
-                    notifiedState=view.state();
+                if(foreground && view.state()!=StreamSession.State.STOPPED && (notifiedState!=view.state() || notifiedPhone!=session.phoneFallbackPresented())){
+                    notifiedState=view.state(); notifiedPhone=session.phoneFallbackPresented();
                     getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(view.state()));
                 }
                 if(listener!=null)listener.accept(view);
@@ -61,12 +61,15 @@ public final class StreamForegroundService extends Service {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){session.reset("Enable the persistent broadcast notification before starting.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED || checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){session.reset("Camera and microphone permissions are required before starting.");return;}
         int types=0;
+        fallbackTypeRequested=PhoneFallbackBetaPolicy.canPromote(session.phoneFallbackRequested(),mode,Build.VERSION.SDK_INT);
+        if(fallbackTypeRequested && !session.visibleForLaunch()){session.reset("Return to Studio to authorize phone-camera fallback.");return;}
         if(Build.VERSION.SDK_INT>=29){
             if(Build.VERSION.SDK_INT>=30) types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             if(!session.synthetic()){
                 if(session.activeSource()==StreamSourceChoice.USB){
                     if(!hasUsbGrant()){session.reset("USB camera permission changed; connect again.");return;}
                     types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+                    if(fallbackTypeRequested) types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
                 } else if(Build.VERSION.SDK_INT>=30) types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             }
         }
@@ -75,7 +78,9 @@ public final class StreamForegroundService extends Service {
             startForegroundService(new Intent(this,StreamForegroundService.class).setAction(ARM));
             Notification n=notification(StreamSession.State.CONNECTING);
             if(Build.VERSION.SDK_INT>=29 && types!=0)startForeground(NOTIFICATION,n,types);else startForeground(NOTIFICATION,n);
-            foreground=true;notifiedState=StreamSession.State.CONNECTING;
+            foreground=true;notifiedState=StreamSession.State.CONNECTING;notifiedPhone=false;
+            if(fallbackTypeRequested && !session.armPhoneFallbackAfterVisibleForeground(
+                (types&ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)!=0)){session.reset("Phone-camera foreground consent not armed. Connect again.");return;}
             // Keep only the CPU awake while capturing/publishing; no screen-on or
             // battery-exemption request. OS process death releases the lock.
             streamWakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketRoar:ActiveBroadcast");
@@ -96,7 +101,9 @@ public final class StreamForegroundService extends Service {
         PendingIntent resume=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,StreamForegroundService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_wired).setContentTitle("PocketRoar Wired")
-            .setContentText(state==StreamSession.State.PUBLISHING?"Broadcast active • tap to open Studio":"Connecting broadcast…")
+            .setContentText(session.phoneFallbackPresented()?"Rear phone camera fallback active • tap to open Studio":
+                fallbackTypeRequested?"Private broadcast • rear camera fallback enabled":
+                state==StreamSession.State.PUBLISHING?"Broadcast active • tap to open Studio":"Connecting broadcast…")
             .setCategory(Notification.CATEGORY_SERVICE).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(resume)
             .addAction(new Notification.Action.Builder(null,"Stop broadcast",stop).build()).build();
     }
@@ -104,6 +111,7 @@ public final class StreamForegroundService extends Service {
         ui.removeCallbacks(devicePoll);
         if(streamWakeLock!=null){if(streamWakeLock.isHeld())streamWakeLock.release();streamWakeLock=null;}
         if(foreground){foreground=false;notifiedState=null;stopForeground(STOP_FOREGROUND_REMOVE);}
+        fallbackTypeRequested=notifiedPhone=false;
         stopSelf();
     }
     @Override public void onDestroy(){listener=null;if(session!=null)session.reset("Broadcast service stopped. No automatic restart.");finishForeground();super.onDestroy();}

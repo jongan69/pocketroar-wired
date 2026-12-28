@@ -1,6 +1,6 @@
 # Optional phone fallback (held integration)
 
-The coordinator is a source-only, session-confined decision machine. It grants no
+The coordinator is a session-confined decision machine. It grants no
 camera permission and is not wired to public streaming. The existing USB
 recovery/slate path and installed application are unchanged.
 
@@ -29,9 +29,9 @@ A first implementation should use a bounded sequential switch:
    auto-unmute. Stop recovery on timeout/cancel; no encoder restart/reconnect.
 6. Verify actual device permission revocation, rapid detach/attach, stale
    callbacks, phone orientation, fresh output frames, foreground/background
-   behavior and receiver continuity. A phone start requires visible activity
-   in this conservative policy; a previously started phone may continue while
-   properly typed foreground service remains authorized.
+   behavior and receiver continuity. The current private beta requires successful visible activity
+   CAMERA foreground promotion; the same authorized session may subsequently
+   open or continue the phone while Studio is hidden.
 
 Do not enable a public control merely because a policy test passed. The actual
 camera adapter, dedicated typed compositor callbacks, orientation transform,
@@ -56,7 +56,7 @@ quarter-turn corner vectors and aspect; they do not prove physical sensor
 orientation or that a camera-specific producer transform does not already
 include another rotation.
 
-Owner integration remains held. At successful initial visible USB publishing
+The public owner integration remains held; the private beta below exercises this. At successful initial visible USB publishing
 start, only if pre-live explicit fallback consent and recovery enabled, add
 CAMERA to CONNECTED_DEVICE + MICROPHONE type in startForeground. Publish
 permit.cameraForegroundType(true) only after Android actual success. Close on
@@ -68,3 +68,41 @@ new warmUsb and verify current exact attachment. After explicit hardware
 orientation/receiver qualification, integrate the optional UI switch with
 visible permission/consent explanation; default OFF. Existing main and normal
 service path remain unchanged.
+
+## Private receiver service integration
+
+The separate private beta branch now wires the coordinator to the actual service,
+without enabling public destinations. Setting is fresh OFF every activity/session;
+available only for a real USB source with recovery selected, engineering build,
+Private Wi-Fi lab, Android 30+, and a detected rear camera. Explicit Go dialog
+describes background rear-camera capture and is tied to current exact session,
+mode and endpoint; normal permission request occurs before preview. Only a
+successful visible foreground service promotion adds CAMERA (with existing
+CONNECTED_DEVICE and MICROPHONE). Its current permit is revoked on reset. Home
+may hide Studio after that successful visible type grant; the same running
+foreground session may then open the phone camera without a permission prompt.
+Notification identifies the consent and current rear-camera fallback; Home
+badge identifies actual phone presentation. No automatic unmute or new encoder.
+
+Physical acceptance (owner-approved private Wi-Fi receiver only):
+1. Confirm real wired Action6 receiver frames and normal audio; inspect explicit
+   fallback OFF default. Start a control run without opting in: USB loss must
+   produce slate, not a phone image. Stop and confirm foreground ends.
+2. Choose private lab, real USB recovery, opt in, confirm the new dialog while
+   visible. Verify notification/actual running camera-service type. Home then
+   disconnect USB; keep same one receiver stream, verify rear phone target with
+   physically labeled upright left/right markers in both output orientations.
+   Require distinct live frames (move marker), no mirrored/stretched sensor
+   image, no stale USB after transition. Verify no background permission prompt.
+3. With existing mic muted, fallback must remain muted; with unmuted route,
+   verify receiver audio continuity/phone preference, not just UI label.
+4. Reconnect known approved USB while Home hidden. Verify phone closes before
+   exact new camera begins, slate gap allowed, one stream/encoder retained,
+   fresh UVC frames and existing USB mic attribution. New ungranted USB must not
+   prompt until Studio visible. Repeat rapid retries and exact detach/replug.
+5. Confirm owner Stop via notification while phone opening/presenting and after
+   USB reacquisition. No camera or receiver after Stop, no revival after late
+   callback. Revoke camera permission safely in separate fixture, confirm slate
+   or terminal OS stop rather than new permission request.
+6. Only after actual Camera2 teardown/receiver trace and physical sensor
+   orientation are proven may public destination enablement be reviewed.

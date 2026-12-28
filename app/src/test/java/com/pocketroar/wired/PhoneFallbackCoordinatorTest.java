@@ -71,4 +71,17 @@ public class PhoneFallbackCoordinatorTest {
         assertEquals(STOP_RECOVERY,d.tick(env(true,true,true,A),1001).action());
         assertFalse(d.retired(u.epoch(),1002));
     }
+    @Test public void subsequentRecoveryWindowCannotAdoptStalePhoneEpoch() {
+        var first=new PhoneFallbackCoordinator(true,0,30000);
+        var p=first.tick(env(true,true,true,null),0);
+        assertTrue(first.presented(p.epoch(),PHONE,null,1));
+        assertEquals(RETIRE_INPUT,first.failed(p.epoch(),2).action());
+        assertTrue(first.retired(p.epoch(),3));
+        var next=new PhoneFallbackCoordinator(true,40000,70000,first.epoch());
+        var q=next.tick(env(true,true,true,null),40000);
+        assertTrue(q.epoch()>p.epoch());
+        assertFalse(next.presented(p.epoch(),PHONE,null,40001));
+        assertFalse(next.retired(p.epoch(),40001));
+        assertTrue(next.presented(q.epoch(),PHONE,null,40001));
+    }
 }

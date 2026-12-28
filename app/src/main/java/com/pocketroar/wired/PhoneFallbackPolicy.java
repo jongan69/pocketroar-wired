@@ -11,12 +11,12 @@ final class PhoneFallbackPolicy {
                                    boolean recoveryArmed,
                                    boolean realWiredSession,
                                    boolean publishing,
-                                   boolean visibleActivity,
+                                   boolean authorizedCameraForegroundSession,
                                    boolean cameraPermissionGranted,
                                    boolean backCameraAvailable,
                                    boolean recoveryExpired) {
         return explicitlyConsentedForSession && recoveryArmed && realWiredSession && publishing
-            && visibleActivity && cameraPermissionGranted && backCameraAvailable && !recoveryExpired
+            && authorizedCameraForegroundSession && cameraPermissionGranted && backCameraAvailable && !recoveryExpired
             ? Decision.PHONE_BACK : Decision.KEEP_SLATE;
     }
 }

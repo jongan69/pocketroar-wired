@@ -364,19 +364,21 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setChecked(safety.keepAlive());
         keepCameraRecovery.setOnCheckedChangeListener((v, checked) -> {
             if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.KEEP_ALIVE,checked).apply();
+            if (phoneFallback != null && !sessionView.active()) controls();
         });
         keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(keepCameraRecovery);
         if (labAvailable) addSpaced(options,studio.text("Supported engineering USB sessions retain the current broadcast on a reconnecting slate. Stop ends the session immediately.",12,SECONDARY),5);
         phoneFallback = new CheckBox(this);
-        phoneFallback.setText("Automatic phone-camera fallback (not available yet)");
+        phoneFallback.setText("Phone-camera fallback (private test beta)");
         phoneFallback.setTextSize(13);
         phoneFallback.setTextColor(TEXT);
         phoneFallback.setMinimumHeight(dp(48));
         phoneFallback.setChecked(false);
         phoneFallback.setEnabled(false);
+        phoneFallback.setOnCheckedChangeListener((v, checked) -> { if (!sessionView.active()) controls(); });
         options.addView(phoneFallback);
-        addSpaced(options,studio.text("Off. The reconnecting slate remains the default; phone-camera activation requires explicit consent and a verified session.",12,SECONDARY),5);
+        addSpaced(options,studio.text("Off by default, only in Private Wi-Fi lab. When selected, the phone rear camera may send video after USB loss while the same foreground broadcast is active, even with Studio hidden. Stop ends it immediately.",12,SECONDARY),5);
         recoveryMicButton = button("Mute microphone");
         recoveryMicButton.setVisibility(View.INVISIBLE);
         recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
@@ -758,7 +760,9 @@ public final class MainActivity extends Activity {
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (sessionView.cameraHolding())
+                if (sessionView.phoneFallbackActive())
+                    studio.pill(monitorBadge, "PHONE FALLBACK", AMBER, AMBER_SHADE);
+                else if (sessionView.cameraHolding())
                     studio.pill(monitorBadge, "CAMERA RECONNECT", AMBER, AMBER_SHADE);
                 else if (sessionView.pressure() == NetworkPressureMonitor.Status.AUDIO_DROPS)
                     studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
@@ -806,6 +810,10 @@ public final class MainActivity extends Activity {
         boolean wiredRecovery = labAvailable && sourceChoice() == StreamSourceChoice.USB && !pattern.isChecked();
         keepCameraRecovery.setEnabled(idle && wiredRecovery);
         keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
+        boolean phoneBeta = idle && wiredRecovery && mode()==StreamPolicy.Mode.LAB && PhoneFallbackBetaPolicy.canOffer(labAvailable,mode(),sourceChoice(),pattern.isChecked(),keepCameraRecovery.isChecked(),
+            PhoneCameraSource.available(this,StreamSourceChoice.PHONE_BACK),android.os.Build.VERSION.SDK_INT);
+        if(phoneFallback!=null){phoneFallback.setEnabled(idle && !pendingStart && phoneBeta);
+            if(idle && !phoneBeta && phoneFallback.isChecked()) phoneFallback.setChecked(false);}
         if (recoveryMicButton != null) {
             recoveryMicButton.setVisibility(sessionView.micAvailable() ? View.VISIBLE : View.INVISIBLE);
             recoveryMicButton.setEnabled(sessionView.micAvailable() && sessionView.state() == StreamSession.State.PUBLISHING);
@@ -864,7 +872,8 @@ public final class MainActivity extends Activity {
         final StreamPolicy.Output output=selectedOutput();
         final boolean recover=selectedSource==StreamSourceChoice.USB && CameraRecovery.canArm(labAvailable,synthetic,keepCameraRecovery.isChecked());
         Bitmap graphic=overlayMode==0?null:overlayMode==1?brandMark():chosenImage.copy(Bitmap.Config.ARGB_8888,false);
-        streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,output,
+        streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,
+            recover && labAvailable && mode()==StreamPolicy.Mode.LAB && phoneFallback.isChecked(),output,
             StreamPolicy.bitrate(quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
 
@@ -889,7 +898,15 @@ public final class MainActivity extends Activity {
         try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
         final int g = sessionView.generation();
-        if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
+        if (m == StreamPolicy.Mode.LAB) {
+            if (!streamService.session().phoneFallbackRequested()) { launch(g,path); return; }
+            new AlertDialog.Builder(this).setTitle("Enable rear phone camera in this private test?")
+                .setMessage("If the wired camera disconnects during this broadcast, the rear phone camera may automatically send video, including while Studio is in the background. The persistent notification identifies this permission. Stop ends all camera use. No permission prompt opens in the background.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start private test",(d,w) -> {
+                    if(g==sessionView.generation() && mode()==StreamPolicy.Mode.LAB && activityResumed
+                        && selectedServer.equals(server.getText().toString()) && selectedKey.equals(key.getText().toString())) launch(g,path);
+                }).show(); return;
+        }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends video and microphone audio to your channel; TikTok may make it public immediately. Destination support for the selected output is not independently verified." : getString(R.string.broadcast_privacy_confirmation))
                 + "\n\nOutput: " + displayedOutput().resolutionLabel() + ". Stop before changing orientation."
@@ -974,6 +991,7 @@ public final class MainActivity extends Activity {
         StreamSession.View old=sessionView; sessionView=next;
         if(next.state()==StreamSession.State.STOPPED && old.active()) {
             pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=false;
+            if(phoneFallback!=null)phoneFallback.setChecked(false);
             if(chat!=null)chat.enabled(false);
         }
         if(!next.message().isEmpty())put(next.message());

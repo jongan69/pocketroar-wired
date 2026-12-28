@@ -26,12 +26,12 @@ import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
 final class StreamSession {
     enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
     record View(State state,int generation,boolean active,StreamPolicy.Output output,
-                boolean synthetic,boolean recover,boolean cameraHolding,NetworkPressureMonitor.Status pressure,
+                boolean synthetic,boolean recover,boolean cameraHolding,boolean phoneFallbackActive,NetworkPressureMonitor.Status pressure,
                 boolean everSent,boolean micAvailable,boolean micMuted,int reliefTarget,
                 String message,String metrics,String diagnostic,StreamPolicy.Mode activeMode) {
-        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,false,false,false,0,"","",null,null); }
+        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,false,false,false,0,"","",null,null); }
     }
-    record Config(StreamSourceChoice source, boolean synthetic, boolean recover, StreamPolicy.Output output,
+    record Config(StreamSourceChoice source, boolean synthetic, boolean recover, boolean phoneFallback, StreamPolicy.Output output,
                   int bitrate, Bitmap graphic) {}
     interface Owner { void changed(View view); void ended(); }
     private final Context context;
@@ -50,6 +50,11 @@ final class StreamSession {
     private PhoneCameraSource phoneCamera;
     private StableCameraCompositor cameraBridge;
     private CameraRecovery cameraRecovery;
+    private boolean activePhoneFallbackRequested, phoneFallbackPresented;
+    private PhoneFallbackOpenPermit phoneFallbackPermit;
+    private PhoneFallbackCoordinator phoneFallbackCoordinator;
+    private long fallbackUsbToken, fallbackEpochFloor;
+    private CameraRecovery.Identity fallbackUsbAttachment;
     private MicrophoneSource recoveryMic;
     private RecoveryMicrophoneRoute recoveryMicRoute;
     private AudioManager recoveryAudioManager;
@@ -66,12 +71,22 @@ final class StreamSession {
     StreamSession(Context context, Owner owner) { this.context=context; this.owner=owner; }
     View view() {
         return new View(state,generation,engine!=null,activeOutput,activeSynthetic,activeRecoveryOptIn,
-            cameraRecovery!=null && cameraRecovery.holding(),networkPressure==null ? NetworkPressureMonitor.Status.UNKNOWN : networkPressure.status(),
+            cameraRecovery!=null && cameraRecovery.holding(),phoneFallbackPresented,networkPressure==null ? NetworkPressureMonitor.Status.UNKNOWN : networkPressure.status(),
             everSent,recoveryMic!=null,recoveryMic!=null && recoveryMic.isMuted(),reliefTarget(),message,metrics,
             sessionDiagnostics==null ? null : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime()),activeMode);
     }
     void device(DeviceReadiness.Snapshot snapshot) { lastDeviceSnapshot=snapshot; if(sessionDiagnostics!=null)sessionDiagnostics.device(snapshot); }
-    void visible(boolean value){visible=value;}
+    void visible(boolean value){visible=value;if(phoneFallbackPermit!=null)phoneFallbackPermit.visible(value);}
+    boolean phoneFallbackRequested(){return activePhoneFallbackRequested;}
+    boolean visibleForLaunch(){return visible;}
+    boolean phoneFallbackArmed(){return phoneFallbackPermit!=null && phoneFallbackPermit.getAsBoolean();}
+    boolean phoneFallbackPresented(){return phoneFallbackPresented;}
+    boolean armPhoneFallbackAfterVisibleForeground(boolean actualCameraType){
+        if(!activePhoneFallbackRequested || !visible || !actualCameraType || state!=State.READY) return false;
+        phoneFallbackPermit=new PhoneFallbackOpenPermit(true);
+        phoneFallbackPermit.visible(true);phoneFallbackPermit.foregroundCameraType(true);
+        return phoneFallbackPermit.getAsBoolean();
+    }
     boolean activeBroadcast() { return state==State.CONNECTING || state==State.PUBLISHING; }
     StreamSourceChoice activeSource() { return activeSource; }
     boolean synthetic() { return activeSynthetic; }
@@ -111,6 +126,8 @@ final class StreamSession {
         if(engine!=null || surface==null || !surface.isValid() || missingPermission()) return;
         final int g=++generation;
         activeSynthetic=config.synthetic(); activeSource=config.source(); activeOutput=config.output(); activeRecoveryOptIn=config.recover();
+        activePhoneFallbackRequested=config.phoneFallback() && config.recover() && !config.synthetic() &&
+            config.source()==StreamSourceChoice.USB && BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE && android.os.Build.VERSION.SDK_INT>=30;
         final StreamSourceChoice selectedSource=activeSource; final StreamPolicy.Output output=activeOutput;
         final boolean synthetic=activeSynthetic, recover=activeRecoveryOptIn;
         final boolean wiredBridge=!synthetic && selectedSource==StreamSourceChoice.USB && (recover || output.portrait());
@@ -273,10 +290,17 @@ final class StreamSession {
             @Override public void cameraPresented(CameraRecovery.Identity identity) {
                 if (!current()) return;
                 long now = android.os.SystemClock.elapsedRealtime();
+                if (phoneFallbackCoordinator!=null &&
+                        (fallbackUsbToken==0 || !java.util.Objects.equals(identity,fallbackUsbAttachment)
+                        || !phoneFallbackCoordinator.presented(fallbackUsbToken,PhoneFallbackCoordinator.Source.USB,identity,now))) {
+                    cameraBridge.showSlate();return;
+                }
                 if (!cameraRecovery.presented(identity, now)) {
                     // A stale candidate is not an ingest failure: keep the existing output on slate.
                     cameraBridge.showSlate(); return;
                 }
+                if(phoneFallbackCoordinator!=null)fallbackEpochFloor=phoneFallbackCoordinator.epoch();
+                phoneFallbackCoordinator=null;fallbackUsbToken=0;fallbackUsbAttachment=null;phoneFallbackPresented=false;
                 refreshRecoveryMicrophone(true);
                 if (state == State.PREVIEW) {
                     ready(g, CameraProfile.forVendor(identity.vendor()).label() + " camera preview ready: " + output.resolutionLabel() + ".");
@@ -297,6 +321,10 @@ final class StreamSession {
                 if (!cameraRecovery.cameraLost(true, android.os.SystemClock.elapsedRealtime())) {
                     reset("Camera recovery timed out. Broadcast stopped."); return;
                 }
+                if(phoneFallbackCoordinator==null && phoneFallbackArmed()) {
+                    long now=android.os.SystemClock.elapsedRealtime(), deadline=cameraRecovery.holdDeadline();
+                    if(deadline>now)phoneFallbackCoordinator=new PhoneFallbackCoordinator(true,now,deadline,fallbackEpochFloor);
+                }
                 refreshRecoveryMicrophone(true);
                 recoveryKeyframe();
                 put("Camera disconnected. Sending reconnecting slate; microphone " + recoveryMicrophoneDescription() + ".");
@@ -304,9 +332,36 @@ final class StreamSession {
             }
             @Override public void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
                 if (current()) {
-                    cameraRecovery.retired(attachment, permissionDenied, android.os.SystemClock.elapsedRealtime());
+                    long now=android.os.SystemClock.elapsedRealtime();
+                    cameraRecovery.retired(attachment, permissionDenied, now);
+                    if(phoneFallbackCoordinator!=null && fallbackUsbToken!=0 &&
+                        (attachment==null || java.util.Objects.equals(attachment,fallbackUsbAttachment))) {
+                        phoneFallbackCoordinator.failed(fallbackUsbToken,now);
+                        phoneFallbackCoordinator.retired(fallbackUsbToken,now);
+                        fallbackUsbToken=0;fallbackUsbAttachment=null;
+                    }
                     if (permissionDenied) put("USB permission denied. Reconnect the camera to retry."
                         + (state == State.PUBLISHING && recover ? " Broadcast remains on slate." : ""));
+                }
+            }
+            @Override public void phonePresented(long token) {
+                if(!current() || phoneFallbackCoordinator==null || state!=State.PUBLISHING ||
+                    !phoneFallbackArmed() || !cameraBridge.phoneAvailable(token) ||
+                    !phoneFallbackCoordinator.presented(token,PhoneFallbackCoordinator.Source.PHONE,null,
+                        android.os.SystemClock.elapsedRealtime())) {
+                    if(current())cameraBridge.retirePhone(token); return;
+                }
+                phoneFallbackPresented=true;
+                refreshRecoveryMicrophone(true);recoveryKeyframe();
+                put("Rear phone camera fallback active. Searching for USB; microphone "+recoveryMicrophoneDescription()+".");
+            }
+            @Override public void phoneRetired(long token) {
+                if(!current() || phoneFallbackCoordinator==null || phoneFallbackCoordinator.epoch()!=token) return;
+                long now=android.os.SystemClock.elapsedRealtime();
+                phoneFallbackCoordinator.failed(token,now);
+                if(phoneFallbackCoordinator.retired(token,now)) {
+                    phoneFallbackPresented=false;refreshRecoveryMicrophone(true);
+                    put("Phone camera closed. Continuing reconnecting slate.");
                 }
             }
             @Override public void failure(String ignored) {
@@ -330,6 +385,12 @@ final class StreamSession {
             reset(state == State.PREVIEW ? UsbCameraSource.inspect(context) + " No usable frame arrived. Reconnect and retry."
                 : "Camera recovery timed out after 20 minutes. Broadcast stopped."); return;
         }
+        if (phoneFallbackCoordinator!=null && state==State.PUBLISHING) {
+            pollPhoneFallback(bridge,recovery,now);
+            refreshRecoveryMicrophone(false);
+            if(generation==g && engine!=null)ui.postDelayed(() -> pollCameraRecovery(g),CameraRecovery.POLL_MS);
+            return;
+        }
         if (bridge.presented() == StableCameraCompositor.Phase.SLATE) {
             CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(context);
             // A detached/background activity may not open a new permission dialog.
@@ -349,6 +410,49 @@ final class StreamSession {
         }
         refreshRecoveryMicrophone(false);
         ui.postDelayed(() -> pollCameraRecovery(g), CameraRecovery.POLL_MS);
+    }
+
+    private void pollPhoneFallback(StableCameraCompositor bridge,CameraRecovery recovery,long now) {
+        PhoneFallbackCoordinator coordinator=phoneFallbackCoordinator;
+        CameraRecovery.Identity candidate=UsbCameraSource.soleCamera(context);
+        // No background permission prompt. Visible owner may approve a new UVC attachment.
+        boolean permitted=candidate!=null && BackgroundRecoveryPolicy.canStage(visible,UsbCameraSource.hasPermission(context,candidate));
+        boolean inUsb=coordinator.source()==PhoneFallbackCoordinator.Source.USB;
+        boolean usbEligible=permitted && (inUsb || recovery.canAttempt(candidate,bridge.candidatePending(),now));
+        boolean permission=context.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean armed=phoneFallbackArmed();
+        // Only the current successfully typed foreground session authorizes
+        // background open; Camera2 still checks Android CAMERA permission.
+        var d=coordinator.tick(new PhoneFallbackCoordinator.Environment(true,armed,permission,armed,
+            PhoneCameraSource.available(context,StreamSourceChoice.PHONE_BACK),candidate,usbEligible),now);
+        switch(d.action()) {
+            case START_PHONE -> {
+                if(!bridge.warmPhone(context,d.epoch(),d.timeoutMs(),phoneFallbackPermit)) {
+                    coordinator.failed(d.epoch(),now);coordinator.retired(d.epoch(),now);
+                }
+            }
+            case START_USB -> {
+                fallbackUsbToken=d.epoch();fallbackUsbAttachment=d.usb();
+                boolean queued=false;
+                try {
+                    long timeout=recovery.beginAttempt(d.usb(),now);
+                    queued=bridge.warmUsb(context,d.usb(),Math.min(timeout,d.timeoutMs()));
+                } catch(RuntimeException ignored) {}
+                if(!queued) {
+                    recovery.retired(d.usb(),false,now);
+                    coordinator.failed(d.epoch(),now);coordinator.retired(d.epoch(),now);
+                    fallbackUsbToken=0;fallbackUsbAttachment=null;
+                }
+            }
+            case RETIRE_INPUT -> {
+                if(d.source()==PhoneFallbackCoordinator.Source.PHONE) {
+                    phoneFallbackPresented=false;
+                    if(!bridge.retirePhone(d.epoch()))reset("Phone camera could not be retired safely. Broadcast stopped.");
+                } else bridge.showSlate();
+            }
+            case STOP_RECOVERY -> reset("Camera recovery timed out or stopped. Broadcast stopped safely.");
+            case NONE -> {}
+        }
     }
 
     private void ready(int g,String message) {
@@ -555,6 +659,10 @@ final class StreamSession {
         engine = null;
         activeOutput = null;
         activeRecoveryOptIn = false;
+        if(phoneFallbackPermit!=null)phoneFallbackPermit.close();
+        phoneFallbackPermit=null;phoneFallbackCoordinator=null;
+        activePhoneFallbackRequested=phoneFallbackPresented=false;
+        fallbackUsbToken=fallbackEpochFloor=0;fallbackUsbAttachment=null;
         stopRecoveryMicrophoneRouting();
         if (cameraRecovery != null) cameraRecovery.close();
         cameraRecovery = null;

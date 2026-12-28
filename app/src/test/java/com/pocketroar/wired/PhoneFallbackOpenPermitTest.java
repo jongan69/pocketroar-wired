@@ -12,8 +12,10 @@ public class PhoneFallbackOpenPermitTest {
         accepted.foregroundCameraType(true);
         assertTrue(accepted.getAsBoolean());
         accepted.visible(false);
-        assertFalse(accepted.getAsBoolean());
-        accepted.visible(true);
+        assertTrue(accepted.getAsBoolean()); // Same typed foreground session survives Home.
+        accepted.foregroundCameraType(true);
+        assertFalse(accepted.getAsBoolean()); // Cannot promote while background.
+        accepted.visible(true); accepted.foregroundCameraType(true);
         assertTrue(accepted.getAsBoolean());
         accepted.close();
         accepted.visible(true); accepted.foregroundCameraType(true);
