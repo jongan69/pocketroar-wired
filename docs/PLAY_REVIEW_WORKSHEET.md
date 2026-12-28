@@ -22,7 +22,8 @@ third-party licensing or other applicable Play policy requirements.
   phone microphone, H.264/AAC; deliberate Go live then Start broadcast.
   Preview/no source/cancel do not start sending. Release has only Kick and
   Custom RTMPS, no test mode/synthetic stream/TikTok/RTMP, no API OAuth,
-  account/chat or developer-hosted ingest. The external creator dashboard
+  account linking or developer-hosted ingest. Optional public Kick chat is a signed-out
+  noninteractive provider browser dock, separate from the encoder. The external creator dashboard
   is an explicitly tapped external HTTPS browser intent only.
 - [StreamPolicy](../app/src/main/java/com/pocketroar/wired/StreamPolicy.java)
   validates recognized Kick ingest host or authorized Custom RTMPS;
@@ -37,9 +38,16 @@ third-party licensing or other applicable Play policy requirements.
   backup. Forget removes local key/ciphertext, not provider token or VOD.
 - [KickDraftEditor](../app/src/main/java/com/pocketroar/wired/KickDraftEditor.java)
   saves title/category/tags in local app-private preferences; preview JSON
-  only, no network/API request/copy to third party, no OAuth/chat/linked
+  only, no network/API request/copy to third party, no OAuth from the draft editor/linked
   social account and no developer-owned account. Clear draft by clearing
   fields and saving, or Android app storage clear/uninstall.
+- Optional [Kick chat dock](../app/src/main/java/com/pocketroar/wired/KickChatDock.java)
+  uses a user-selected public handle and Kick’s documented HTTPS public page.
+  The only saved data is the public handle and visibility preference; no login,
+  stream key, message submission, bridge, cookies, DOM storage or media overlay.
+  Provider web assets may receive normal request metadata. Observe exact release
+  network behavior, including third-party provider resources; do not assume
+  no tracking based solely on app source. Hide/Stop releases the view.
 - User intentionally chooses an optional corner graphic with Android
   document picker. No library-wide storage collection or URI persistence;
   read sampled pixels into memory. If included in stream, pixels leave
@@ -68,12 +76,14 @@ third-party licensing or other applicable Play policy requirements.
   battery or whole-release network absence. No broad packet capture of
   all release paths yet; verify on exact signed artifact before making
   final closed/production declaration.
-- Public privacy policy https://pages.jongan.com/pocketroar-wired/
+- **Previous** public privacy policy snapshot https://pages.jongan.com/pocketroar-wired/
   anonymous HTTPS 200, TLS verify successful and byte-equal to
   site/privacy/index.html SHA256 4a7ef4d84c38e4e8e07a5123dbcbaf014ca5818a85e39d6aebe1fa510519c7a5.
   Static, no scripts/analytics/form, accessible in the app. GitHub
   hosting may have normal web request metadata. Policy names developer
-  Jon Gan and app-specific public contact jongprofile@gmail.com.
+  Jon Gan and app-specific public contact jongprofile@gmail.com. The present
+  source adds the optional chat disclosure; publish and verify the revised policy
+  and effective date before distributing the chat feature.
 
 ## Conservative worksheet, not yet submitted
 
@@ -86,12 +96,12 @@ for data the intended destination may retain.
 
 | Console question | Draft response and exact reasoning |
 |---|---|
-| Collect or share user data? | **Yes**: live media and necessary credentials/protocol details leave the device when the creator starts a stream; absence of a developer backend does not mean no collection. |
+| Collect or share user data? | **Yes**: live media and necessary credentials/protocol details leave the device when the creator starts a stream; the optional public chat page transmits public handle and ordinary web metadata when opened; absence of a developer backend does not mean no collection. |
 | Photos/videos: Videos | **Collected**, App functionality, **required for core broadcasting**: user can remain in preview or cancel but actual live broadcast cannot work without video. Not exclusively ephemeral. |
 | Audio: Voice or sound recordings | **Collected**, App functionality, **required for core broadcasting**: release requires microphone permission and prepares phone mic; no release mute/optional audio-only path proved. Not exclusively ephemeral. |
 | Photos/videos: Photos | **Collected**, **optional**, App functionality if user adds a photo overlay that is composited into transmitted video; no collection if user leaves overlay off. This conservative content declaration avoids claiming selected photos cannot leave the device. Not exclusively ephemeral. |
-| Personal info: User IDs | **Conservatively collected**, App functionality, required to authenticate actual broadcast; Kick stream key is revocable account/channel-linked authentication material, not a PocketRoar ID. Custom key can be opaque/unrelated to personal identity; if exact review demonstrates no account/identifiable user association, revisit this type rather than infer. The form has no dedicated credential type; do not invent usernames or own accounts. Not exclusively ephemeral. |
-| Shared? | **No for each above only if the expected, specific user-action exception applies**: creator chooses destination+credentials and explicitly confirms Start after media/graphic/destination/authentication disclosure. Recipient is the creator's selected third party, not the developer's service provider. If any other transfer is found or disclosure/expectation is inadequate, mark the affected types shared, App functionality; do not use exception automatically. |
+| Personal info: User IDs | **Conservatively collected**, App functionality, required to authenticate actual broadcast; Kick stream key is revocable account/channel-linked authentication material, not a PocketRoar ID. Custom key can be opaque/unrelated to personal identity; if exact review demonstrates no account/identifiable user association, revisit this type rather than infer. The optional chat channel handle is a public provider username and is transmitted to Kick; include its user-ID use where applicable. The form has no dedicated credential type; do not invent usernames or own accounts. Not exclusively ephemeral. |
+| Shared? | **No for each above only if the expected, specific user-action exception applies**: creator chooses destination+credentials and explicitly confirms Start after media/graphic/destination/authentication disclosure. Recipient is the creator's selected third party, not the developer's service provider. Evaluate the explicit Show chat/Channel selection and provider resource transfers separately. If any other transfer is found or disclosure/expectation is inadequate, mark the affected types shared, App functionality; do not use exception automatically. |
 | Data encrypted in transit? | **Yes for observed release app-directed user data transfers**: mandatory RTMPS, hostname check, real TLS negative and positive tests. Verify no other app/SDK collection paths on signed variant; debug plaintext fixtures not distributed. Receiving service can still see/retain plaintext. |
 | Account creation/deletion | **My app does not allow creation of an account**. External platform signup/login via browser is not PocketRoar account registration. No PocketRoar account deletion URL exists; local Forget/Clear storage/draft controls, provider controls for remote data, published privacy contact for support data. |
 | Request collected-data deletion? | Conservatively do not advertise generalized developer deletion badge: developer cannot delete provider footage or external platform account/key data. Local deletion and privacy contact for direct support correspondence exist, destination-specific deletion follows provider controls. If Console asks narrowly about developer-held data explain contact and lack of backend; never promise remote deletion. |
