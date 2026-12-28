@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -50,6 +51,12 @@ public final class MainActivity extends Activity {
     private RtmpStream engine;
     private TextView headline, stats, deviceStatus, monitorBadge;
     private StudioUi studio;
+    private LinearLayout workspace, monitor, monitorBody;
+    private FrameLayout previewFrame;
+    private ScrollView settings;
+    private KickChatDock chat;
+    private Button chatToggle, setupToggle;
+    private boolean showChat, showSetup = true, workspaceResumed;
     private DeviceStatusReader deviceStatusReader;
     private SessionDiagnostics sessionDiagnostics;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
@@ -100,7 +107,7 @@ public final class MainActivity extends Activity {
         labAvailable = BuildConfig.WIRED_DEBUG_MODE && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         vault = new DestinationVault(getApplicationContext());
         studio = new StudioUi(this);
-        LinearLayout root = new LinearLayout(this);
+        LinearLayout root = workspace = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(WINDOW);
         root.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -112,7 +119,7 @@ public final class MainActivity extends Activity {
             });
         }
 
-        LinearLayout monitor = new LinearLayout(this);
+        monitor = new LinearLayout(this);
         monitor.setOrientation(LinearLayout.VERTICAL);
         root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3.2f));
         LinearLayout header = new LinearLayout(this);
@@ -136,13 +143,50 @@ public final class MainActivity extends Activity {
         monitorBadge.setSingleLine();
         header.addView(monitorBadge, new LinearLayout.LayoutParams(-2, -2));
         monitor.addView(header);
+        // The camera SurfaceView remains attached to this one parent through every
+        // chat/setup toggle and configuration change; no reconnect or encoder restart.
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        chatToggle = studio.button("Show chat", StudioUi.Action.SECONDARY);
+        chatToggle.setId(R.id.show_chat);
+        chatToggle.setOnClickListener(v -> {
+            if (mode() != StreamPolicy.Mode.KICK) return;
+            showChat = !chatVisible();
+            if (showChat && portraitWorkspace()) showSetup = false;
+            getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean("showKickChat",showChat).apply();
+            configureWorkspace();
+        });
+        setupToggle = studio.button("Hide setup", StudioUi.Action.SECONDARY);
+        setupToggle.setId(R.id.show_setup);
+        setupToggle.setOnClickListener(v -> {
+            if (engine != null) return;
+            showSetup = !showSetup;
+            configureWorkspace();
+        });
+        addAction(toolbar,chatToggle,1,0);
+        addAction(toolbar,setupToggle,1,6);
+        addSpaced(monitor,toolbar,6);
+
+        monitorBody = new LinearLayout(this);
+        monitorBody.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,0,1);
+        bodySlot.topMargin = dp(7);
+        bodySlot.bottomMargin = dp(7);
+        monitor.addView(monitorBody,bodySlot);
         preview = new SurfaceView(this);
         preview.setId(R.id.camera_monitor);
-        preview.setContentDescription("Wired camera preview");
-        LinearLayout.LayoutParams surfaceSlot = new LinearLayout.LayoutParams(-1, 0, 1);
-        surfaceSlot.topMargin = dp(8);
-        surfaceSlot.bottomMargin = dp(7);
-        monitor.addView(studio.monitor(preview), surfaceSlot);
+        preview.setContentDescription("Camera preview, not the outgoing chat");
+        previewFrame = studio.monitor(preview);
+        monitorBody.addView(previewFrame,new LinearLayout.LayoutParams(-1,0,1));
+        chat = new KickChatDock(this,studio,this::editChatChannel);
+        chat.setId(R.id.kick_chat);
+        chat.setVisibility(View.GONE);
+        monitorBody.addView(chat,new LinearLayout.LayoutParams(-1,0,1));
+        String savedChannel = getSharedPreferences("wired-ui",MODE_PRIVATE).getString("kickChatChannel","");
+        if (savedChannel != null && !savedChannel.isEmpty()) {
+            try { chat.channel(savedChannel); } catch (IllegalArgumentException ignored) {}
+        }
+        showChat = getSharedPreferences("wired-ui",MODE_PRIVATE).getBoolean("showKickChat",portraitWorkspace());
 
         LinearLayout streamDetails = new LinearLayout(this);
         streamDetails.setOrientation(LinearLayout.VERTICAL);
@@ -175,7 +219,7 @@ public final class MainActivity extends Activity {
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
         options.setPadding(dp(11), dp(10), dp(11), dp(10));
-        ScrollView settings = new ScrollView(this);
+        settings = new ScrollView(this);
         settings.setId(R.id.studio_settings);
         settings.setBackground(studio.shape(PANEL, 14, STROKE));
         settings.setFillViewport(true);
@@ -271,8 +315,9 @@ public final class MainActivity extends Activity {
         reduceBitrate = button(getString(R.string.network_reduce_video_bitrate));
         reduceBitrate.setId(R.id.reduce_video_bitrate);
         reduceBitrate.setEnabled(false);
+        reduceBitrate.setVisibility(View.INVISIBLE);
         reduceBitrate.setOnClickListener(v -> lowerVideoBitrate());
-        addSpaced(options, reduceBitrate, 4);
+
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
         options.addView(section("GRAPHICS"));
         options.addView(overlay);
@@ -297,9 +342,9 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(keepCameraRecovery);
         recoveryMicButton = button("Mute microphone");
-        recoveryMicButton.setVisibility(View.GONE);
+        recoveryMicButton.setVisibility(View.INVISIBLE);
         recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
-        addSpaced(options, recoveryMicButton, 4);
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
@@ -309,6 +354,11 @@ public final class MainActivity extends Activity {
         addAction(row, go, 1, 7);
         addAction(row, stop, .83f, 7);
         addSpaced(monitor, row, 6);
+        LinearLayout streamActions = new LinearLayout(this);
+        streamActions.setMinimumHeight(dp(48));
+        addAction(streamActions,reduceBitrate,1,0);
+        addAction(streamActions,recoveryMicButton,1,6);
+        addSpaced(monitor,streamActions,4);
         checkUsb = button("Check USB connection");
         addSpaced(options, checkUsb, 4);
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
@@ -384,6 +434,7 @@ public final class MainActivity extends Activity {
                 forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
                 if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
                 updateDeviceStatus();
+                configureWorkspace();
                 controls();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
@@ -397,8 +448,106 @@ public final class MainActivity extends Activity {
         });
         pattern.setOnCheckedChangeListener((view, checked) -> controls());
         setContentView(root);
+        configureWorkspace();
         put(sourceInstruction());
         controls();
+    }
+
+    private boolean portraitWorkspace() {
+        return getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private boolean chatVisible() {
+        return chat != null && destination != null && mode() == StreamPolicy.Mode.KICK &&
+            showChat && (!portraitWorkspace() || !showSetup);
+    }
+
+    private void configureWorkspace() {
+        if (chat == null || destination == null || settings == null) return;
+        boolean portrait = portraitWorkspace(), visible = chatVisible();
+        boolean kick = mode() == StreamPolicy.Mode.KICK;
+        // Changing a SurfaceView's dimensions can disturb the encoder. The layout
+        // is configured only while no engine owns it. During a session Show chat
+        // updates the content of an already reserved dock, not any parent/size.
+        if (engine == null) {
+            workspace.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            monitor.setLayoutParams(portrait
+                ? new LinearLayout.LayoutParams(-1,showSetup ? -2 : 0,showSetup ? 0f : 1f)
+                : new LinearLayout.LayoutParams(0,-1,showSetup ? 3.2f : 1f));
+            LinearLayout.LayoutParams settingsSlot = portrait
+                ? new LinearLayout.LayoutParams(-1,0,1f) : new LinearLayout.LayoutParams(0,-1,2f);
+            if (portrait) settingsSlot.topMargin = dp(9);
+            else settingsSlot.setMarginStart(dp(12));
+            settings.setLayoutParams(settingsSlot);
+            settings.setVisibility(showSetup ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,
+                portrait && showSetup ? -2 : 0,portrait && showSetup ? 0f : 1f);
+            bodySlot.topMargin = dp(7);
+            bodySlot.bottomMargin = dp(7);
+            monitorBody.setLayoutParams(bodySlot);
+
+            boolean sideBySide = kick && !portrait;
+            monitorBody.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            if (sideBySide) {
+                previewFrame.setLayoutParams(new LinearLayout.LayoutParams(0,-1,1));
+                LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(0,-1,2.1f);
+                chatSlot.setMarginStart(dp(8));
+                chat.setLayoutParams(chatSlot);
+            } else if (portrait) {
+                // Fixed portrait monitor slot even when Setup is open. The
+                // SurfaceView never changes size when the chat changes visibility.
+                int screenDp = getResources().getConfiguration().screenHeightDp;
+                int previewDp = Math.max(90,Math.min(132,screenDp / 6));
+                previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(previewDp)));
+                LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(-1,0,1);
+                chatSlot.topMargin = dp(8);
+                chat.setLayoutParams(chatSlot);
+            } else previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
+            chat.setVisibility(kick && (!portrait || !showSetup) ? View.VISIBLE : View.GONE);
+        }
+        boolean dockAvailable = chat.getVisibility() == View.VISIBLE;
+        chat.enabled(visible && dockAvailable && workspaceResumed);
+        chatToggle.setVisibility(kick ? View.VISIBLE : View.GONE);
+        chatToggle.setEnabled(engine == null || dockAvailable);
+        chatToggle.setText(visible && dockAvailable ? "Hide chat" : "Show chat");
+        chatToggle.setContentDescription(visible && dockAvailable ? "Hide Kick chat" : "Show Kick chat");
+        setupToggle.setEnabled(engine == null);
+        setupToggle.setText(engine != null ? "Setup locked" : showSetup ? "Hide setup" : "Show setup");
+    }
+
+    private void editChatChannel() {
+        if (mode() != StreamPolicy.Mode.KICK) return;
+        EditText handle = field("Public Kick username",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        handle.setText(chat.channel());
+        handle.setSingleLine(true);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20),dp(8),dp(20),dp(4));
+        TextView description = studio.text("Read-only public chat. Never enter a password, token, or stream key.",13,SECONDARY);
+        form.addView(description);
+        addSpaced(form,handle,10);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kick chat channel").setView(form)
+            .setNegativeButton("Cancel",null).setNeutralButton("Clear",(d,w) -> {
+                chat.clearChannel();
+                getSharedPreferences("wired-ui",MODE_PRIVATE).edit().remove("kickChatChannel").apply();
+            }).setPositiveButton("Use channel",null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            try {
+                String entered = handle.getText().toString();
+                if (key != null && entered.trim().equals(key.getText().toString().trim()))
+                    throw new IllegalArgumentException("A stream key is not a public channel.");
+                String value = KickChatPolicy.channel(entered);
+                chat.channel(value);
+                getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("kickChatChannel",value).apply();
+                dialog.dismiss();
+            } catch (IllegalArgumentException ex) { handle.setError(ex.getMessage()); }
+        }));
+        dialog.show();
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        configureWorkspace();
     }
 
     private StreamSourceChoice sourceChoice() {
@@ -580,13 +729,14 @@ public final class MainActivity extends Activity {
         keepCameraRecovery.setEnabled(idle && wiredRecovery);
         keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
         if (recoveryMicButton != null) {
-            recoveryMicButton.setVisibility(recoveryMic != null ? View.VISIBLE : View.GONE);
+            recoveryMicButton.setVisibility(recoveryMic != null ? View.VISIBLE : View.INVISIBLE);
             recoveryMicButton.setEnabled(recoveryMic != null && state == State.PUBLISHING);
             if (recoveryMic != null) recoveryMicButton.setText(recoveryMic.isMuted() ? "Resume microphone" : "Mute microphone");
         }
         server.setEnabled(editable);
         key.setEnabled(editable);
         updateReliefControl();
+        reduceBitrate.setVisibility(state == State.PUBLISHING ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void quickStartLab() {
@@ -619,6 +769,10 @@ public final class MainActivity extends Activity {
         int overlayMode = overlay.getSelectedItemPosition();
         if (overlayMode == 2 && chosenImage == null) {
             pendingLabStart = false; put("Choose a custom graphic or select Overlay off."); return;
+        }
+        if (portraitWorkspace()) {
+            showSetup = false;
+            configureWorkspace();
         }
         final int g = ++generation;
         activeSynthetic = synthetic;
@@ -669,6 +823,7 @@ public final class MainActivity extends Activity {
             put(synthetic ? "Starting private lab pattern…" : selectedSource.phone()
                 ? "Waiting for moving phone camera images…" : "Waiting for a real USB camera frame…");
             s.startPreview(preview,false);
+            configureWorkspace();
             if (recover) ui.post(() -> pollCameraRecovery(g));
             if (overlayMode != 0) {
                 Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
@@ -1123,6 +1278,12 @@ public final class MainActivity extends Activity {
         }
         stats.setText("");
         stats.setContentDescription(null);
+        // Stop never leaves a background chat page alive. The public handle and
+        // preference are retained, but this session's chat must be deliberately reopened.
+        showChat = false;
+        showSetup = true;
+        if (chat != null) chat.enabled(false);
+        configureWorkspace();
         put(message);
         controls();
     }
@@ -1174,11 +1335,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        workspaceResumed = true;
+        configureWorkspace();
         ui.removeCallbacks(pollDeviceStatus);
         pollDeviceStatus.run();
     }
 
     @Override protected void onStop() {
+        workspaceResumed = false;
+        if (chat != null) chat.enabled(false);
         ui.removeCallbacks(pollDeviceStatus);
         pendingLabStart = false;
         if (engine != null) reset("App left the foreground. Stream stopped.");
