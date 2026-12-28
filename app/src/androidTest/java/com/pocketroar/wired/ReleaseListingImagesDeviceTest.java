@@ -48,7 +48,7 @@ public final class ReleaseListingImagesDeviceTest {
             capture(inst,activity,"wired-listing-01-studio.png");
             inst.runOnMainSync(()->((Button)activity.findViewById(R.id.show_setup)).performClick());
             inst.waitForIdleSync();
-            inst.runOnMainSync(()->selector(activity,"Kick").setSelection(1));
+            inst.runOnMainSync(()->DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(activity),"Custom RTMPS"));
             inst.waitForIdleSync();
             capture(inst,activity,"wired-listing-02-destination.png");
             inst.runOnMainSync(()->{

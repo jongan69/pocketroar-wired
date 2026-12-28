@@ -37,6 +37,20 @@ public class StreamPolicyTest {
    bad(StreamPolicy.Mode.TIKTOK, "rtmp://ingest.tiktok.com/live", "demo_key", true);
    bad(StreamPolicy.Mode.TIKTOK, "rtmps://ingest.tiktok.com.example.org/live", "demo_key", true);
  }
+ @Test public void youtubePrimarySecureUrlAndSeparateKeyOnly() {
+   assertEquals("rtmps://a.rtmps.youtube.com:443/live2/demo_key", e(StreamPolicy.Mode.YOUTUBE,
+       "rtmps://a.rtmps.youtube.com/live2/", "demo_key", false));
+   for(String badUrl:new String[]{"rtmp://a.rtmp.youtube.com/live2","rtmps://a.rtmps.youtube.com:1935/live2","rtmps://a.rtmps.youtube.com.evil.example/live2","rtmps://a.rtmps.youtube.com/live2/private_marker","rtmps://b.rtmps.youtube.com/live2?backup=1","rtmps://a.rtmps.youtube.com/live2?key=private_marker","rtmps://ingest.global-contribute.live-video.net/app"})
+     bad(StreamPolicy.Mode.YOUTUBE,badUrl,"private_marker",false);
+ }
+ @Test public void twitchOfficialSecureTemplatesAndExplicitMode() {
+   assertEquals("rtmps://ingest.global-contribute.live-video.net:443/app/demo_key",e(StreamPolicy.Mode.TWITCH,
+       "rtmps://ingest.global-contribute.live-video.net/app","demo_key",false));
+   assertEquals("rtmps://use20.contribute.live-video.net:443/app/demo_key",e(StreamPolicy.Mode.TWITCH,
+       "rtmps://use20.contribute.live-video.net/app/","demo_key",false));
+   for(String badUrl:new String[]{"rtmp://use20.contribute.live-video.net/app","rtmps://use20.contribute.live-video.net:1935/app","rtmps://use20.contribute.live-video.net.evil.example/app","rtmps://use20.contribute.live-video.net/app/private_marker","rtmps://a.rtmps.youtube.com/live2","rtmps://user@use20.contribute.live-video.net/app"})
+     bad(StreamPolicy.Mode.TWITCH,badUrl,"private_marker",false);
+ }
  @Test public void privateLabOnlyInDebug() {
    assertEquals("rtmp://192.168.0.12:1935/live/test", e(StreamPolicy.Mode.LAB, "rtmp://192.168.0.12:1935/live", "test", true));
    bad(StreamPolicy.Mode.LAB, "rtmp://192.168.0.12:1935/live", "lab_key_marker_9ad", false);

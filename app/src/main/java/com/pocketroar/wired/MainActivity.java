@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
     private Bitmap chosenImage;
     private EditText server, key;
     private Spinner destination, quality, sourcePicker, outputOrientation;
+    private java.util.List<DestinationProfile> destinationProfiles;
+    private StreamPolicy.Mode loadedDestination;
     private StreamSourceChoice pendingSourceChoice;
     private CheckBox pattern, adaptive, labAdaptive, keepCameraRecovery, phoneFallback;
     private Button recoveryMicButton;
@@ -245,10 +247,11 @@ public final class MainActivity extends Activity {
         settingsStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addSpaced(options,settingsStatus,6);
         StreamSafetyPreferences safety = StreamSafetyPreferences.read(getSharedPreferences("wired-ui",MODE_PRIVATE).getAll());
-        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
-            new String[]{"Kick","Custom RTMPS"});
+        destinationProfiles = DestinationProfile.offered(labAvailable);
+        destination = spinner(destinationProfiles.stream().map(DestinationProfile::label).toArray(String[]::new));
+        destination.setId(R.id.stream_destination);
         String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
-        destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
+        destination.setSelection(DestinationProfile.restoredIndex(destinationProfiles,prior));
         options.addView(section("DESTINATION"));
         options.addView(destination);
         platformNote = studio.text("", 12, SECONDARY);
@@ -256,9 +259,8 @@ public final class MainActivity extends Activity {
         creatorSetup = button("Open creator setup");
         addSpaced(options, creatorSetup, 4);
         creatorSetup.setOnClickListener(v -> {
-            if (sessionView.active()) return;
-            String url = mode() == StreamPolicy.Mode.KICK ? "https://dashboard.kick.com/channel/stream" :
-                mode() == StreamPolicy.Mode.TIKTOK ? "https://livecenter.tiktok.com/activity/obs_onboarding" : null;
+            if (sessionView.active() || !destinationReady()) return;
+            String url = selectedDestination().dashboard();
             if (url != null) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                 catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
@@ -286,20 +288,20 @@ public final class MainActivity extends Activity {
         quickLab.setVisibility(View.GONE);
         quickLab.setOnClickListener(v -> quickStartLab());
         saveDestination.setOnClickListener(v -> {
-            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !destinationReady() || !DestinationVault.eligible(mode())) return;
             try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
             catch (IllegalArgumentException e) { put(e.getMessage()); return; }
             put(vault.save(mode(),server.getText().toString(),key.getText().toString(),labAvailable)
                 ? "Destination saved securely on this phone." : "Could not save the destination. Streaming still works.");
         });
         forgetDestination.setOnClickListener(v -> {
-            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !destinationReady() || !DestinationVault.eligible(mode())) return;
             final StreamPolicy.Mode selectedMode = mode();
             new AlertDialog.Builder(this).setTitle("Forget this destination?")
                 .setMessage("Only the locally saved URL and key for this platform are removed. Your provider key is not reset.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Forget",(dialog,which) -> {
-                    if (!canEditDestination() || mode() != selectedMode) return;
+                    if (!canEditDestination() || !destinationReady() || mode() != selectedMode) return;
                     if (vault.forget(selectedMode)) {
                         server.setText(""); key.setText("");
                         put("Saved destination removed from this phone.");
@@ -463,31 +465,7 @@ public final class MainActivity extends Activity {
         });
         destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
-                if (creatorSetup == null || !canEditDestination()) return;
-                platformNote.setText(switch(mode()) {
-                    case KICK -> getString(R.string.kick_draft_platform_note);
-                    case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
-                    case LAB -> "Debug-only receiver on your trusted Wi-Fi network.";
-                    default -> "Specify an authorized secure RTMPS destination.";
-                });
-                creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
-                kickDraft.setVisibility(mode() == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
-                // A destination switch must not carry a previous platform's credentials.
-                if (DestinationVault.eligible(mode()))
-                    getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
-                DestinationVault.Destination savedDestination = vault.load(mode(),labAvailable);
-                LabDefaults defaults = mode() == StreamPolicy.Mode.LAB
-                    ? LabDefaults.validated(labAvailable,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY) : null;
-                server.setText(defaults != null ? defaults.server() : savedDestination == null ? "" : savedDestination.server());
-                key.setText(defaults != null ? defaults.key() : savedDestination == null ? "" : savedDestination.key());
-                quickLab.setVisibility(labAvailable && mode() == StreamPolicy.Mode.LAB ? View.VISIBLE : View.GONE);
-                if (mode() != StreamPolicy.Mode.LAB) pendingLabStart = false;
-                saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
-                forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
-                if (sessionView.active() && (sessionView.state() == StreamSession.State.PREVIEW || sessionView.state() == StreamSession.State.READY)) updatePreviewStats();
-                updateDeviceStatus();
-                configureWorkspace();
-                controls();
+                if (position == destination.getSelectedItemPosition()) applyDestinationSelection();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
@@ -508,6 +486,7 @@ public final class MainActivity extends Activity {
         });
         pattern.setOnCheckedChangeListener((view, checked) -> controls());
         setContentView(root);
+        applyDestinationSelection();
         configureWorkspace();
         put(sourceInstruction());
         controls();
@@ -750,14 +729,54 @@ public final class MainActivity extends Activity {
         return b;
     }
 
+    private DestinationProfile selectedDestination() {
+        int index = destination.getSelectedItemPosition();
+        // A Spinner can briefly have no selected item while attaching. Presentation
+        // may show the first profile, but destinationReady rejects any send or save.
+        return DestinationProfile.selected(destinationProfiles,index<0 ? 0 : index);
+    }
+
     private StreamPolicy.Mode mode() {
         if(sessionView.activeMode()!=null && (sessionView.state()==StreamSession.State.CONNECTING || sessionView.state()==StreamSession.State.PUBLISHING))return sessionView.activeMode();
-        return switch(destination.getSelectedItemPosition()) {
-            case 1 -> StreamPolicy.Mode.CUSTOM;
-            case 2 -> StreamPolicy.Mode.LAB;
-            case 3 -> StreamPolicy.Mode.TIKTOK;
-            default -> StreamPolicy.Mode.KICK;
-        };
+        return selectedDestination().mode();
+    }
+
+    private boolean destinationReady() {
+        int index = destination.getSelectedItemPosition();
+        return index >= 0 && index < destinationProfiles.size() && loadedDestination != null
+            && loadedDestination == DestinationProfile.selected(destinationProfiles,index).mode();
+    }
+
+    private void applyDestinationSelection() {
+        if (creatorSetup == null || !canEditDestination() || destination.getSelectedItemPosition()<0) return;
+        DestinationProfile profile = selectedDestination();
+        StreamPolicy.Mode selected = profile.mode();
+        if (loadedDestination == selected) return; // layout callbacks must not discard an edited key
+        loadedDestination = null;
+        platformNote.setText(profile.note());
+        if (selected == StreamPolicy.Mode.KICK) platformNote.setText(getString(R.string.kick_draft_platform_note) + " Public Kick chat is read-only in Studio.");
+        creatorSetup.setVisibility(profile.dashboard() != null ? View.VISIBLE : View.GONE);
+        creatorSetup.setText(profile.dashboard() == null ? "Open creator setup" : "Open " + profile.label().replace(" · experimental","") + " dashboard");
+        kickDraft.setVisibility(selected == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
+        server.setHint(profile.serverHint());
+        // Clear both fields before loading the exact selected provider's envelope.
+        server.setText(""); key.setText("");
+        if (DestinationVault.eligible(selected))
+            getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",selected.name()).apply();
+        DestinationVault.Destination saved = vault.load(selected,labAvailable);
+        LabDefaults defaults = selected == StreamPolicy.Mode.LAB
+            ? LabDefaults.validated(labAvailable,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY) : null;
+        server.setText(defaults != null ? defaults.server() : saved == null ? "" : saved.server());
+        key.setText(defaults != null ? defaults.key() : saved == null ? "" : saved.key());
+        loadedDestination = selected;
+        quickLab.setVisibility(labAvailable && selected == StreamPolicy.Mode.LAB ? View.VISIBLE : View.GONE);
+        if (selected != StreamPolicy.Mode.LAB) pendingLabStart = false;
+        saveDestination.setVisibility(DestinationVault.eligible(selected) ? View.VISIBLE : View.GONE);
+        forgetDestination.setVisibility(DestinationVault.eligible(selected) ? View.VISIBLE : View.GONE);
+        if (sessionView.active() && (sessionView.state() == StreamSession.State.PREVIEW || sessionView.state() == StreamSession.State.READY)) updatePreviewStats();
+        updateDeviceStatus();
+        configureWorkspace();
+        controls();
     }
 
     private void put(String message) {
@@ -810,9 +829,9 @@ public final class MainActivity extends Activity {
         creatorSetup.setEnabled(idle);
         kickDraft.setEnabled(idle);
         boolean editable = canEditDestination();
-        saveDestination.setEnabled(editable);
-        forgetDestination.setEnabled(editable);
-        go.setEnabled(sessionView.state() == StreamSession.State.READY && (!sessionView.synthetic() || mode() == StreamPolicy.Mode.LAB));
+        saveDestination.setEnabled(editable && destinationReady());
+        forgetDestination.setEnabled(editable && destinationReady());
+        go.setEnabled(destinationReady() && sessionView.state() == StreamSession.State.READY && (!sessionView.synthetic() || mode() == StreamPolicy.Mode.LAB));
         quickLab.setEnabled(streamService!=null && labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || sessionView.state() == StreamSession.State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
@@ -841,7 +860,7 @@ public final class MainActivity extends Activity {
     }
 
     private void quickStartLab() {
-        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (sessionView.active() && sessionView.state() != StreamSession.State.READY)) return;
+        if (!labAvailable || !destinationReady() || mode() != StreamPolicy.Mode.LAB || (sessionView.active() && sessionView.state() != StreamSession.State.READY)) return;
         try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
         if (sessionView.state() == StreamSession.State.READY) { requestStart(); return; }
@@ -898,6 +917,7 @@ public final class MainActivity extends Activity {
 
     private void requestStart() {
         if (sessionView.state() != StreamSession.State.READY || !sessionView.active()) return;
+        if (!destinationReady()) { put("Choose a destination and wait for its settings to load."); return; }
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
             put("Allow notifications for the persistent broadcast Stop control, then tap Go Live again.");
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_PERMISSION);return;
@@ -926,14 +946,15 @@ public final class MainActivity extends Activity {
                         && selectedServer.equals(server.getText().toString()) && selectedKey.equals(key.getText().toString())) launch(g,path,true);
                 }).show(); return;
         }
-        new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
+        new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start " + selectedDestination().label() + " broadcast?")
             .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends video and microphone audio to your channel; TikTok may make it public immediately. Destination support for the selected output is not independently verified." : getString(R.string.broadcast_privacy_confirmation))
+                + (m == StreamPolicy.Mode.YOUTUBE || m == StreamPolicy.Mode.TWITCH ? "\n\nThis sends to the selected secure dashboard ingest. Verify account eligibility and actual playback in the provider; Studio cannot verify public viewing or chat." : "")
                 + "\n\nOutput: " + displayedOutput().resolutionLabel() + ". Stop before changing orientation."
                 + (!sessionView.recover() ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route.")
                 + (!phoneConsentRequested ? "" : "\n\nEXPERIMENTAL OWNER PHONE CAMERA: If the USB camera disconnects, the rear phone camera may automatically send your surroundings to this destination, including while Studio is hidden or the screen is locked. Orientation and camera switching are not yet physically qualified. Verify in the private receiver first. The persistent notification identifies fallback; Stop ends all camera use. Continue only if you consent to this rear-camera broadcast."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
-                if (g != sessionView.generation() || sessionView.state() != StreamSession.State.READY || mode() != m
+                if (g != sessionView.generation() || sessionView.state() != StreamSession.State.READY || !destinationReady() || mode() != m
                     || sessionView.synthetic() || !selectedServer.equals(server.getText().toString())
                     || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
