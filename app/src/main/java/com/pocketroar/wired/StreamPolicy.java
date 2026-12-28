@@ -10,6 +10,23 @@ final class StreamPolicy {
     static final int KEYFRAME_SECONDS = 2;
     static final int MIC_HZ = 48000;
     static final int MIC_BITS = 128000;
+    /** Immutable per-preview/broadcast encoder format. RootEncoder takes the
+     * landscape base dimensions plus rotation, swaps the actual codec size at 90/270. */
+    enum Output {
+        LANDSCAPE("Landscape · 1280×720", 0), PORTRAIT("Portrait · 720×1280", 90);
+        final String label;
+        private final int rotation;
+        Output(String label, int rotation) { this.label = label; this.rotation = rotation; }
+        int rotation() { return rotation; }
+        boolean portrait() { return rotation == 90; }
+        int width() { return portrait() ? HEIGHT : WIDTH; }
+        int height() { return portrait() ? WIDTH : HEIGHT; }
+        boolean acceptsBaseSource(int width, int height, int fps, int rotation) {
+            return width == WIDTH && height == HEIGHT && fps == FPS && rotation == this.rotation;
+        }
+        String resolutionLabel() { return width() + "×" + height() + " · " + FPS + " fps"; }
+    }
+
     enum Mode { KICK, CUSTOM, LAB, TIKTOK }
 
     private StreamPolicy() {}

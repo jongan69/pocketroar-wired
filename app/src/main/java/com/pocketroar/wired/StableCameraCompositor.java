@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit;
 /** One clocked encoder-facing output. Each camera attempt owns a separate input BufferQueue. */
 final class StableCameraCompositor extends VideoSource {
     enum Phase { ORIGINAL, SLATE, REPLACEMENT }
-    private static final int W = StreamPolicy.WIDTH, H = StreamPolicy.HEIGHT;
+    private final int W, H;
+    private final StreamPolicy.Output outputFormat;
     private static final float[] SLATE_TRANSFORM = {1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,1,0,1};
     private static final int INPUT_W = 320, INPUT_H = 180;
     interface Observer {
@@ -51,7 +52,9 @@ final class StableCameraCompositor extends VideoSource {
     private volatile Worker worker;
     private Worker retiringWorker;
 
-    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer, boolean fixtureMode) {
+    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer, boolean fixtureMode, StreamPolicy.Output output) {
+        this.outputFormat = Objects.requireNonNull(output);
+        W = output.width(); H = output.height();
         this.slate = slate;
         this.callbacks = callbacks;
         this.observer = observer;
@@ -59,16 +62,30 @@ final class StableCameraCompositor extends VideoSource {
     }
 
     static StableCameraCompositor experimental(boolean optedIn, Handler callbacks, Observer observer) {
+        return experimental(optedIn, callbacks, observer, StreamPolicy.Output.LANDSCAPE);
+    }
+
+    static StableCameraCompositor experimental(boolean optedIn, Handler callbacks, Observer observer, StreamPolicy.Output output) {
         if (!CameraRecovery.canArm(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE, false, optedIn))
             throw new IllegalArgumentException("Experimental camera recovery requires explicit owner opt-in");
         return new StableCameraCompositor(null, Objects.requireNonNull(callbacks),
-            Objects.requireNonNull(observer), false);
+            Objects.requireNonNull(observer), false, output);
     }
 
-    static StableCameraCompositor fixture() {
+    /** Portrait composition itself does not authorize broadcast gap recovery.
+     * The activity may warm the initial sole attachment; on loss it must stop
+     * unless the existing independent experimental recovery policy was armed. */
+    static StableCameraCompositor forPortrait(Handler callbacks, Observer observer, StreamPolicy.Output output) {
+        if (output != StreamPolicy.Output.PORTRAIT) throw new IllegalArgumentException("Portrait output required");
+        return new StableCameraCompositor(null, Objects.requireNonNull(callbacks), Objects.requireNonNull(observer), false, output);
+    }
+
+    static StableCameraCompositor fixture() { return fixture(StreamPolicy.Output.LANDSCAPE); }
+
+    static StableCameraCompositor fixture(StreamPolicy.Output output) {
         if (!BuildConfig.DEBUG || !BuildConfig.WIRED_DEBUG_MODE)
             throw new IllegalStateException("Requires a private debug lab");
-        return new StableCameraCompositor(null, null, null, true);
+        return new StableCameraCompositor(null, null, null, true, output);
     }
 
     private volatile Phase presented;
@@ -79,11 +96,14 @@ final class StableCameraCompositor extends VideoSource {
     private volatile boolean candidatePending;
 
     @Override public boolean create(int width, int height, int fps, int rotation) {
-        return width == W && height == H && fps == StreamPolicy.FPS && rotation == 0;
+        return outputFormat.acceptsBaseSource(width, height, fps, rotation);
     }
 
     @Override public OrientationConfig getOrientationConfig() {
-        return new OrientationConfig(0, false, OrientationForced.LANDSCAPE);
+        // The composed texture already has final orientation and dimensions.
+        // NONE + explicit fields prevents SDK orientation sensor from rotating it twice.
+        return outputFormat.portrait() ? new OrientationConfig(0, true, OrientationForced.NONE)
+            : new OrientationConfig(0, false, OrientationForced.LANDSCAPE);
     }
 
     @Override public boolean isRunning() { return worker != null; }
@@ -216,9 +236,8 @@ final class StableCameraCompositor extends VideoSource {
         final Surface output;
         final CountDownLatch cleaned = new CountDownLatch(1);
         final float[] transform = new float[16];
-        final FloatBuffer vertices = ByteBuffer.allocateDirect(16 * Float.BYTES)
-            .order(ByteOrder.nativeOrder()).asFloatBuffer()
-            .put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1});
+        final FloatBuffer vertices = mesh(new PortraitFraming.Crop(0,0,1,1));
+        final FloatBuffer cameraVertices = mesh(PortraitFraming.centerCrop(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, W, H));
         EGLDisplay display = EGL14.EGL_NO_DISPLAY;
         EGLContext context = EGL14.EGL_NO_CONTEXT;
         EGLSurface outWindow = EGL14.EGL_NO_SURFACE, inWindow = EGL14.EGL_NO_SURFACE;
@@ -243,6 +262,12 @@ final class StableCameraCompositor extends VideoSource {
             output = new Surface(texture);
             thread.start();
             handler = new Handler(thread.getLooper());
+        }
+
+        FloatBuffer mesh(PortraitFraming.Crop crop) {
+            return ByteBuffer.allocateDirect(16 * Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                .put(new float[]{-1,-1,crop.left(),crop.bottom(), 1,-1,crop.right(),crop.bottom(),
+                    -1,1,crop.left(),crop.top(), 1,1,crop.right(),crop.top()});
         }
 
         void initialize() {
@@ -282,7 +307,7 @@ final class StableCameraCompositor extends VideoSource {
 
         boolean beginCandidate(long deadline) {
             try {
-                openInput(W, H);
+                openInput(StreamPolicy.WIDTH, StreamPolicy.HEIGHT);
                 candidatePending = true;
                 candidateResult = "Waiting for replacement texture";
                 readiness = new RecoveryInputReadiness(deadline, USB_FRAME_STALL_MS);
@@ -321,7 +346,7 @@ final class StableCameraCompositor extends VideoSource {
                     }
                 }, expected);
                 cameraCandidate = camera;
-                if (!camera.init(W, H, StreamPolicy.FPS, 0))
+                if (!camera.init(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS, 0))
                     throw new IllegalStateException("Camera candidate rejected output format");
                 if (worker != this || SystemClock.elapsedRealtime() >= deadline) {
                     retireCandidate("Camera attempt expired before opening USB");
@@ -520,10 +545,14 @@ final class StableCameraCompositor extends VideoSource {
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     paint.setColor(Color.rgb(94, 242, 186));
                     paint.setTextSize(35);
-                    canvas.drawText("POCKETROAR / WIRED", 72, 110, paint);
+                    paint.setTextAlign(Paint.Align.CENTER);
+                    canvas.drawText("POCKETROAR / WIRED", W / 2f, H * .17f, paint);
                     paint.setColor(Color.WHITE);
                     paint.setTextSize(65);
-                    canvas.drawText("Camera reconnecting", 72, 325, paint);
+                    float max = W * .84f;
+                    float measured = paint.measureText("Camera reconnecting");
+                    if (measured > max) paint.setTextSize(65 * max / measured);
+                    canvas.drawText("Camera reconnecting", W / 2f, H * .46f, paint);
                 }
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image, 0);
                 check(GLES20.glGetError() == GLES20.GL_NO_ERROR, "slate upload");
@@ -536,7 +565,7 @@ final class StableCameraCompositor extends VideoSource {
             matrixDraw(slateProgram, GLES20.GL_TEXTURE_2D, slateTexture,
                 GLES20.glGetAttribLocation(slateProgram, "position"),
                 GLES20.glGetAttribLocation(slateProgram, "uv"),
-                GLES20.glGetUniformLocation(slateProgram, "transform"), SLATE_TRANSFORM);
+                GLES20.glGetUniformLocation(slateProgram, "transform"), SLATE_TRANSFORM, vertices);
         }
 
         void marker(int width, int height, float r, float g, float b) {
@@ -553,22 +582,22 @@ final class StableCameraCompositor extends VideoSource {
         }
 
         void sample() {
-            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform);
+            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform, cameraVertices);
         }
 
-        void matrixDraw(int program, int target, int texture, int pos, int uv, int matrix, float[] transform) {
+        void matrixDraw(int program, int target, int texture, int pos, int uv, int matrix, float[] transform, FloatBuffer mesh) {
             GLES20.glViewport(0, 0, W, H);
             GLES20.glUseProgram(program);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(target, texture);
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "camera"), 0);
             GLES20.glUniformMatrix4fv(matrix, 1, false, transform, 0);
-            vertices.position(0);
+            mesh.position(0);
             GLES20.glEnableVertexAttribArray(pos);
-            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, vertices);
-            vertices.position(2);
+            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, mesh);
+            mesh.position(2);
             GLES20.glEnableVertexAttribArray(uv);
-            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, vertices);
+            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, mesh);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);

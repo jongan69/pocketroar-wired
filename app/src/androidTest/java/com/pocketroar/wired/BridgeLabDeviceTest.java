@@ -80,6 +80,25 @@ public final class BridgeLabDeviceTest {
         }
     }
 
+    @Test public void portraitBridgePreservesOneEncodedPublisherAcrossSlateAndReplacement() {
+        assumeTrue("Explicit opt-in private portrait receiver fixture", "true".equals(InstrumentationRegistry.getArguments().getString("bridge_portrait_lab")));
+        assumeTrue("Requires a debug lab build", BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
+        try (PrivatePublisher lab = new PrivatePublisher(StableCameraCompositor.fixture(StreamPolicy.Output.PORTRAIT),
+                "rtmp://127.0.0.1:19355/live", "wired-bridge-portrait-test", StreamPolicy.Output.PORTRAIT)) {
+            StableCameraCompositor bridge=lab.bridge;
+            lab.qualifyOriginalMarker();
+            long sent=lab.stream.getStreamClient().getSentVideoFrames();
+            bridge.delayReplacement(3000);
+            await("portrait slate advances",5000,bridge,lab.failed,()-> bridge.presented()==StableCameraCompositor.Phase.SLATE
+                && lab.stream.getStreamClient().getSentVideoFrames()>sent+30);
+            await("portrait replacement",6000,bridge,lab.failed,()-> bridge.presented()==StableCameraCompositor.Phase.REPLACEMENT && bridge.phaseFrames()>=3);
+            lab.keyframe();
+            long after=lab.stream.getStreamClient().getSentVideoFrames();
+            await("portrait replacement sustained",3500,bridge,lab.failed,()->lab.stream.getStreamClient().getSentVideoFrames()>after+30);
+            assertEquals(1,lab.connected.get()); assertEquals(1,bridge.cutovers()); assertSame(bridge,lab.stream.getVideoSource());
+        }
+    }
+
     @Test public void staticReconnectSlateContinuesRealEncodedPacketsWithoutCamera() {
         assumeTrue("Explicit opt-in private static slate receiver test",
             "true".equals(InstrumentationRegistry.getArguments().getString("bridge_static_lab")));
@@ -125,6 +144,9 @@ public final class BridgeLabDeviceTest {
         }
 
         PrivatePublisher(StableCameraCompositor bridge, String server, String key) {
+            this(bridge,server,key,StreamPolicy.Output.LANDSCAPE);
+        }
+        PrivatePublisher(StableCameraCompositor bridge, String server, String key, StreamPolicy.Output output) {
             this.bridge = bridge;
             String endpoint = StreamPolicy.endpoint(StreamPolicy.Mode.LAB, server, key,
                 BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE);
@@ -141,7 +163,7 @@ public final class BridgeLabDeviceTest {
                 stream.getStreamClient().setLogs(false);
                 stream.getStreamClient().setReTries(0);
                 if (!stream.prepareVideo(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, 2_500_000,
-                        StreamPolicy.FPS, StreamPolicy.KEYFRAME_SECONDS, 0)
+                        StreamPolicy.FPS, StreamPolicy.KEYFRAME_SECONDS, output.rotation())
                     || !stream.prepareAudio(StreamPolicy.MIC_HZ, true, StreamPolicy.MIC_BITS)) {
                     failed.set("Device rejected test encoder settings");
                     return;
