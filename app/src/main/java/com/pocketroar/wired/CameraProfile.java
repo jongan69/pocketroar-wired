@@ -24,13 +24,14 @@ record CameraProfile(String label, int width, int height) {
 
     Mode recoveryMode(List<Mode> advertised, Mode opened) {
         // Only this attachment's own advertised 30-fps MJPEG modes are eligible.
-        // Prefer its original profile, then 720p bandwidth, then a bounded landscape mode.
+        // Keep a valid already-open mode without changing USB streaming; otherwise
+        // prefer its initial profile, 720p bandwidth, then a bounded landscape mode.
         Mode preferred = new Mode(width, height, StreamPolicy.FPS);
         Mode output = new Mode(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS);
         if (advertised.isEmpty()) return preferred.equals(opened) ? opened : null;
+        if (opened != null && opened.safe() && advertised.contains(opened)) return opened;
         if (advertised.contains(preferred)) return preferred;
         if (advertised.contains(output)) return output;
-        if (opened != null && opened.safe() && advertised.contains(opened)) return opened;
         return advertised.stream().filter(Mode::safe)
             .max(java.util.Comparator.comparingInt(m -> m.width() * m.height())).orElse(null);
     }

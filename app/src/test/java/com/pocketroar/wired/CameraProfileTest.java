@@ -25,8 +25,10 @@ public class CameraProfileTest {
         var sd = new CameraProfile.Mode(960,540,30);
         var sony = CameraProfile.forVendor(CameraProfile.SONY_VENDOR);
         var dji = CameraProfile.forVendor(0x1234);
-        assertEquals(output,sony.recoveryMode(List.of(hd,output),hd));
-        assertEquals(hd,dji.recoveryMode(List.of(hd,output),output));
+        assertEquals(output,sony.recoveryMode(List.of(hd,output),null));
+        assertEquals(hd,dji.recoveryMode(List.of(hd,output),null));
+        assertEquals(hd,sony.recoveryMode(List.of(hd,output),hd));
+        assertEquals(output,dji.recoveryMode(List.of(hd,output),output));
         assertEquals(output,dji.recoveryMode(List.of(output),output));
         assertEquals(sd,dji.recoveryMode(List.of(sd),null));
         assertNull(dji.recoveryMode(List.of(new CameraProfile.Mode(640,480,30)),null));
