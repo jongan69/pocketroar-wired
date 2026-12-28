@@ -700,7 +700,15 @@ public final class MainActivity extends Activity {
         if (recoveryAudioManager == null) return;
         recoveryAudioCallback = new AudioDeviceCallback() {
             @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { changed(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { changed(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                if (generation != g || recoveryAudioCallback != this) return;
+                RecoveryMicrophoneRoute route = recoveryMicRoute;
+                if (route != null) for (AudioDeviceInfo device : removed) {
+                    if (device.isSource() && usbAudioInput(device.getType()))
+                        route.removedUsbInput(device.getId());
+                }
+                changed();
+            }
             private void changed() {
                 if (generation == g && recoveryAudioCallback == this) refreshRecoveryMicrophone(true);
             }
@@ -744,7 +752,13 @@ public final class MainActivity extends Activity {
                 && cameraBridge != null && cameraBridge.cameraAvailable();
             long now = android.os.SystemClock.elapsedRealtime();
             RecoveryMicrophoneRoute.Input before = route.accepted();
-            RecoveryMicrophoneRoute.Input target = route.next(inputs, cameraPresent, now, force);
+            CameraRecovery.Identity current = cameraPresent ? cameraRecovery.presentedIdentity() : null;
+            UsbCaptureTopology.Presented topology = UsbCameraSource.cameraMicrophoneTopology(this, current);
+            RecoveryMicrophoneRoute.CameraAttachment attachment = current == null ? null
+                : new RecoveryMicrophoneRoute.CameraAttachment(current.toString(),
+                    topology != null && topology.hasCaptureInterface(),
+                    topology != null && topology.uniqueCaptureAttachment());
+            RecoveryMicrophoneRoute.Input target = route.next(inputs, attachment, now, force);
             if (target == null) return;
             boolean accepted = applyRecoveryMicrophone(target, actual);
             route.applied(target, accepted, now);
@@ -802,7 +816,8 @@ public final class MainActivity extends Activity {
                 if (!current()) return;
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (!cameraRecovery.presented(identity, now)) {
-                    reset("Camera recovery expired or attachment changed. Stream stopped safely."); return;
+                    // A stale candidate is not an ingest failure: keep the existing output on slate.
+                    cameraBridge.showSlate(); return;
                 }
                 refreshRecoveryMicrophone(true);
                 if (state == State.PREVIEW) {
@@ -826,8 +841,11 @@ public final class MainActivity extends Activity {
                 put("Camera disconnected. Sending reconnecting slate; microphone " + recoveryMicrophoneDescription() + ".");
                 controls();
             }
-            @Override public void candidateRetired() {
-                if (current()) cameraRecovery.retired(android.os.SystemClock.elapsedRealtime());
+            @Override public void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
+                if (current()) {
+                    cameraRecovery.retired(attachment, permissionDenied, android.os.SystemClock.elapsedRealtime());
+                    if (permissionDenied) put("USB permission denied. Reconnect the camera to retry; broadcast remains on slate.");
+                }
             }
             @Override public void failure(String ignored) {
                 if (current()) reset("Camera/slate output failed. Stream stopped safely.");
@@ -852,7 +870,12 @@ public final class MainActivity extends Activity {
             CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(this);
             if (recovery.canAttempt(candidate, bridge.candidatePending(), now)) {
                 try { if (!bridge.warmUsb(this, candidate, recovery.beginAttempt(candidate, now))) recovery.retired(now); }
-                catch (RuntimeException ignored) { reset("Could not stage a camera safely. Stream stopped."); return; }
+                catch (RuntimeException ignored) {
+                    // Local camera staging failure is recoverable. The compositor
+                    // separately reports fatal output errors via failure().
+                    recovery.retired(candidate, false, now);
+                    put("Could not stage USB camera yet. Continuing reconnecting slate.");
+                }
             }
         }
         refreshRecoveryMicrophone(false);

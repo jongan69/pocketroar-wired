@@ -42,6 +42,7 @@ final class StableCameraCompositor extends VideoSource {
         void slatePresented();
         void failure(String status);
         default void candidateRetired() {}
+        default void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) { candidateRetired(); }
     }
     private final Bitmap slate;
     private final Handler callbacks;
@@ -108,14 +109,14 @@ final class StableCameraCompositor extends VideoSource {
     }
 
     /**
-     * Stage one explicitly selected UVC model. Call only when the owner policy permits the
+     * Stage one explicitly selected UVC attachment. Call only when the owner policy permits the
      * swap; this class never retries, changes destinations, or restarts a publisher.
      */
     synchronized boolean warmUsb(Context c, CameraRecovery.Identity expected, long timeoutMs) {
         Worker current = worker;
         if (current == null) throw new IllegalStateException("Bridge is not running");
         if (expected == null || timeoutMs < 1000 || timeoutMs > 30_000)
-            throw new IllegalArgumentException("Select one UVC model and bound prewarm to 1–30 seconds");
+            throw new IllegalArgumentException("Select one UVC attachment and bound prewarm to 1–30 seconds");
         if (candidatePending || presented != Phase.SLATE) return false;
         // Reserve before posting; queue delay is part of the attempt deadline.
         candidatePending = true;
@@ -126,7 +127,7 @@ final class StableCameraCompositor extends VideoSource {
             if (error != null || current.phase != Phase.SLATE || current.replacementTexture != null
                     || SystemClock.elapsedRealtime() >= deadline) {
                 candidatePending = false;
-                current.notifyRetired();
+                current.notifyRetired(expected, false);
                 return;
             }
             current.beginUsb(app, expected, deadline);
@@ -314,6 +315,10 @@ final class StableCameraCompositor extends VideoSource {
                         if (worker == Worker.this && candidateEpoch == epoch)
                             retireCandidate(status);
                     }
+                    @Override public void permissionDenied(String status) {
+                        if (worker == Worker.this && candidateEpoch == epoch)
+                            retireCandidate(status, true);
+                    }
                 }, expected);
                 cameraCandidate = camera;
                 if (!camera.init(W, H, StreamPolicy.FPS, 0))
@@ -350,7 +355,9 @@ final class StableCameraCompositor extends VideoSource {
             }, handler);
         }
 
-        void retireCandidate(String reason) {
+        void retireCandidate(String reason) { retireCandidate(reason, false); }
+        void retireCandidate(String reason, boolean permissionDenied) {
+            CameraRecovery.Identity retiredAttachment = stagedIdentity;
             ++candidateEpoch;
             candidatePending = false;
             usbApproved = false;
@@ -376,13 +383,13 @@ final class StableCameraCompositor extends VideoSource {
                 GLES20.glDeleteTextures(1, new int[]{externalTexture}, 0);
                 externalTexture = 0;
             }
-            notifyRetired();
+            notifyRetired(retiredAttachment, permissionDenied);
         }
 
-        void notifyRetired() {
+        void notifyRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
             if (observer != null && worker == this) {
                 long epoch = candidateEpoch;
-                callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(); });
+                callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(attachment, permissionDenied); });
             }
         }
 

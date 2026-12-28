@@ -8,6 +8,7 @@ abstract class CameraInputSource extends VideoSource {
         void waiting(String status);
         void ready(String message);
         void lost(String status);
+        default void permissionDenied(String status) { lost(status); }
     }
     abstract boolean readyNow();
 }
