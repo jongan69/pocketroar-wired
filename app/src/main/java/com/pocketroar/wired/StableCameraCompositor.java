@@ -207,7 +207,7 @@ final class StableCameraCompositor extends VideoSource {
         CameraInputSource camera = current == null ? null : current.cameraCandidate;
         return current != null && worker == current && presented == Phase.REPLACEMENT
             && !candidatePending && current.candidateApproved && current.stagedPhoneToken == attemptToken
-            && camera instanceof PhoneCameraSource && camera.readyNow();
+            && camera instanceof NativeFallbackCameraSource && camera.readyNow();
     }
 
     void delayReplacement(long delayMs) {
@@ -303,11 +303,8 @@ final class StableCameraCompositor extends VideoSource {
         CameraRecovery.Identity stagedIdentity;
         volatile long stagedPhoneToken;
         volatile boolean phoneReleasePending;
-        boolean phoneStartInvoked;
-        android.hardware.camera2.CameraManager phoneManager;
-        android.hardware.camera2.CameraManager.AvailabilityCallback phoneAvailability;
-        PhoneCameraReleaseWitness phoneReleaseWitness;
         long releasedPhoneToken;
+        long phoneReleaseDeadline;
         FloatBuffer phoneVertices;
         int program, externalTexture, pos, uv, matrix;
         boolean pendingInput, inputOutstanding, inputReady;
@@ -418,16 +415,16 @@ final class StableCameraCompositor extends VideoSource {
             if (!beginCandidate(deadline)) return;
             final long epoch = candidateEpoch;
             try {
-                PhoneCameraSource camera = new PhoneCameraSource(app,handler,new CameraInputSource.Observer() {
+                NativeFallbackCameraSource camera = new NativeFallbackCameraSource(app,handler,new CameraInputSource.Observer() {
                     @Override public void waiting(String ignored) {}
                     @Override public void ready(String ignored) {
-                        if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate instanceof PhoneCameraSource)
+                        if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate instanceof NativeFallbackCameraSource)
                             candidateApproved = true;
                     }
                     @Override public void lost(String status) {
                         if (worker == Worker.this && candidateEpoch == epoch) retireCandidate(status);
                     }
-                },StreamSourceChoice.PHONE_BACK,outputFormat);
+                },outputFormat,currentOpenPermit);
                 cameraCandidate = camera;
                 if (!camera.init(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS, 0))
                     throw new IllegalStateException("Phone candidate format unavailable");
@@ -436,21 +433,6 @@ final class StableCameraCompositor extends VideoSource {
                 if (worker != this || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
                     throw new IllegalStateException("Phone candidate opening expired");
                 replacementTexture.setDefaultBufferSize(camera.captureWidth(),camera.captureHeight());
-                phoneManager=app.getSystemService(android.hardware.camera2.CameraManager.class);
-                if(phoneManager==null)throw new IllegalStateException("Camera availability unavailable");
-                PhoneCameraReleaseWitness witness=new PhoneCameraReleaseWitness();
-                phoneReleaseWitness=witness;
-                phoneAvailability=new android.hardware.camera2.CameraManager.AvailabilityCallback() {
-                    @Override public void onCameraUnavailable(String id){if(phoneReleaseWitness==witness)witness.unavailable(id);}
-                    @Override public void onCameraAvailable(String id){
-                        if(worker==Worker.this && phoneReleaseWitness==witness && witness.available(id) && phoneReleasePending){
-                            long token=releasedPhoneToken;clearPhoneReleaseObserver();phoneReleasePending=false;
-                            notifyPhoneRetired(token);
-                        }
-                    }
-                };
-                phoneManager.registerAvailabilityCallback(phoneAvailability,handler);
-                phoneStartInvoked=true;
                 camera.start(replacementTexture);
             } catch(RuntimeException e) { retireCandidate("Phone candidate setup failed; slate retained"); }
         }
@@ -481,7 +463,7 @@ final class StableCameraCompositor extends VideoSource {
         void retireCandidate(String reason, boolean permissionDenied) {
             CameraRecovery.Identity retiredAttachment = stagedIdentity;
             long retiredPhone = stagedPhoneToken;
-            if(retiredPhone!=0 && phoneStartInvoked) phoneReleasePending=true;
+            if(retiredPhone!=0 && cameraCandidate instanceof NativeFallbackCameraSource) phoneReleasePending=true;
             ++candidateEpoch;
             candidatePending = false;
             candidateApproved = false;
@@ -497,13 +479,17 @@ final class StableCameraCompositor extends VideoSource {
             candidateResult = reason;
             CameraInputSource candidate = cameraCandidate;
             cameraCandidate = null;
-            boolean waitForPhoneClose=retiredPhone!=0 && phoneStartInvoked && candidate instanceof PhoneCameraSource;
+            boolean waitForPhoneClose=retiredPhone!=0 && candidate instanceof NativeFallbackCameraSource;
             if(waitForPhoneClose) {
                 phoneReleasePending=true;releasedPhoneToken=retiredPhone;
-                phoneReleaseWitness.closeRequested(((PhoneCameraSource)candidate).currentCameraIdForRelease());
-            }
-            phoneStartInvoked=false;
-            if (candidate != null) candidate.release();
+                phoneReleaseDeadline=SystemClock.elapsedRealtime()+CameraRecovery.ATTEMPT_MS;
+                ((NativeFallbackCameraSource)candidate).retire(()->{
+                    if(worker==this && phoneReleasePending && releasedPhoneToken==retiredPhone){
+                        phoneReleasePending=false;releasedPhoneToken=phoneReleaseDeadline=0;
+                        notifyPhoneRetired(retiredPhone);
+                    }
+                });
+            } else if (candidate != null) candidate.release();
             // Each attempt owns a fresh GL name and BufferQueue. Never reconnect the
             // next helper to a surface whose old async producer is being released.
             if (replacementTexture != null) {
@@ -516,7 +502,7 @@ final class StableCameraCompositor extends VideoSource {
                 externalTexture = 0;
             }
             if (retiredPhone != 0) {
-                if(!waitForPhoneClose){clearPhoneReleaseObserver();phoneReleasePending=false;notifyPhoneRetired(retiredPhone);}
+                if(!waitForPhoneClose){phoneReleasePending=false;notifyPhoneRetired(retiredPhone);}
                 else candidateResult="Waiting for exact rear camera release";
             } else notifyRetired(retiredAttachment, permissionDenied);
         }
@@ -526,13 +512,6 @@ final class StableCameraCompositor extends VideoSource {
                 long epoch = candidateEpoch;
                 callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(attachment, permissionDenied); });
             }
-        }
-
-        void clearPhoneReleaseObserver() {
-            if(phoneManager!=null && phoneAvailability!=null) {
-                try { phoneManager.unregisterAvailabilityCallback(phoneAvailability); } catch(RuntimeException ignored){}
-            }
-            phoneManager=null;phoneAvailability=null;phoneReleaseWitness=null;releasedPhoneToken=0;
         }
 
         void notifyPhoneRetired(long token) {
@@ -583,7 +562,10 @@ final class StableCameraCompositor extends VideoSource {
                 }
 
                 long nowMs = SystemClock.elapsedRealtime();
-                if (cameraCandidate != null && candidateApproved && nowMs >= nextIdentityCheckMs) {
+                if(phoneReleasePending && nowMs>=phoneReleaseDeadline){
+                    fail(new IllegalStateException("Rear camera close was not acknowledged"));return;
+                }
+                if (cameraCandidate != null && candidateApproved && (cameraCandidate instanceof NativeFallbackCameraSource || nowMs >= nextIdentityCheckMs)) {
                     nextIdentityCheckMs = nowMs + 500;
                     if (!cameraCandidate.readyNow()) retireCandidate("Camera attachment or permission changed; slate restored");
                 }
@@ -617,7 +599,7 @@ final class StableCameraCompositor extends VideoSource {
                         && readiness.state(SystemClock.elapsedRealtime()) != RecoveryInputReadiness.State.LIVE) {
                     // EGL swap cannot be cancelled if it crossed the deadline in flight.
                     // Do not signal camera-ready; the next submitted frame is slate.
-                    retireCandidate("USB candidate deadline passed during output swap");
+                    retireCandidate("Camera candidate deadline passed during output swap");
                     if (worker == this) handler.post(this::tick);
                     return;
                 }
@@ -767,7 +749,7 @@ final class StableCameraCompositor extends VideoSource {
         void cleanup() {
             try {
                 if (readiness != null || cameraCandidate != null) retireCandidate("Replacement candidate stopped");
-                clearPhoneReleaseObserver();phoneReleasePending=false;
+                // Pending native Camera2 closure has its own callback looper; it must outlive EGL teardown.
                 if (replacementTexture != null) replacementTexture.setOnFrameAvailableListener(null);
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);

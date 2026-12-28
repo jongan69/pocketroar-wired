@@ -130,3 +130,46 @@ No inferred timeout or SDK running flag grants release; missing/ambiguous
 evidence keeps slate until the original bounded recovery ends. This is not
 physical HAL verification; actual Action6→phone→USB receiver and orientation
 testing is still required. The owner flag is not suitable for public release.
+
+## Native exact-device closure successor (owner debug, still held)
+
+The fallback-only rear-camera adapter now uses Android Camera2 directly. The
+standalone phone source, UVC transport, audio routing and single RTMP/encoder
+instance are unchanged. Its supported rear camera must advertise a landscape
+16:9 SurfaceTexture size at <=1080p, a known 90/270-degree sensor orientation and
+a positive advertised AE frame range not exceeding the 30-fps output. It never
+claims unsupported camera/format capability. A real configured repeating
+capture still does not qualify a presentation without a new latched producer
+timestamp and successful compositor swap.
+
+The exact device callback object is fenced on a dedicated camera looper, which
+outlives compositor teardown if a native open is pending. Cancellation after
+open submission never treats an absent device object as closed. A late opened
+device is immediately closed; no new UVC or phone input until onClosed from
+the exact delivered object, or a proven no-request/synchronous rejection
+condition. If closure is not acknowledged within 12 seconds the stream is
+stopped safely rather than opening competing inputs. The user still has the
+original 20-minute absolute recovery deadline. Permission/permit is checked
+for each composed phone frame (with actual Android foreground camera type read
+back after promotion); revocation yields slate/retirement, never re-prompts
+from the service. Foreground source-change badges and transient in-preview
+messages follow only actual session state edges; attach, background and metric
+callbacks do not replay them.
+
+Build locally with the existing offline Android SDK/JDK/Gradle:
+```
+./gradlew --offline --no-daemon --max-workers=2 \
+  -PwiredOwnerPhoneFallback=true -PwiredOwnerUvc15=true \
+  testDebugUnitTest assembleDebug assembleDebugAndroidTest
+```
+The owner debug opt-in remains OFF every fresh activity/session. Release
+builds hard-code the owner flag false. No public destination, fallback feature
+release or physical proof is implied by building APKs. For the first physical
+trial, use a disposable private Wi-Fi receiver; confirm stopped/no existing
+stream and owner consent, verify exact APK/signing key before installation,
+and use the real Studio Connect source/Go live dialog. The physical steps
+above require owner-controlled USB detach/replug and receiver proof:
+same connection, actual distinct rear-camera frames and orientation markers,
+muted/unmuted audio, frame timestamps, exact UVC reacquisition, cancellation
+during pending camera open, and notification Stop. Keep stable installed
+APK recoverable; do not deploy on evidence from host tests alone.

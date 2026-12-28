@@ -84,7 +84,7 @@ public final class StreamForegroundService extends Service {
             if(Build.VERSION.SDK_INT>=29 && types!=0)startForeground(NOTIFICATION,n,types);else startForeground(NOTIFICATION,n);
             foreground=true;notifiedState=StreamSession.State.CONNECTING;notifiedPhone=false;
             if(fallbackTypeRequested && !session.armPhoneFallbackAfterVisibleForeground(
-                (types&ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)!=0)){session.reset("Phone-camera foreground consent not armed. Connect again.");return;}
+                (getForegroundServiceType()&ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)!=0)){session.reset("Phone-camera foreground consent not armed. Connect again.");return;}
             // Keep only the CPU awake while capturing/publishing; no screen-on or
             // battery-exemption request. OS process death releases the lock.
             streamWakeLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketRoar:ActiveBroadcast");

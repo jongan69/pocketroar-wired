@@ -49,6 +49,9 @@ public final class MainActivity extends Activity {
     private StudioUi studio;
     private LinearLayout workspace, monitor, monitorBody;
     private FrameLayout previewFrame;
+    private TextView fallbackFeedbackBanner;
+    private final FallbackFeedback fallbackFeedback=new FallbackFeedback();
+    private final Runnable clearFallbackFeedback=()->{if(fallbackFeedbackBanner!=null)fallbackFeedbackBanner.setVisibility(View.INVISIBLE);};
     private ScrollView settings;
     private KickChatDock chat;
     private Button chatToggle, setupToggle;
@@ -163,6 +166,17 @@ public final class MainActivity extends Activity {
         preview.setId(R.id.camera_monitor);
         preview.setContentDescription("Camera preview, not the outgoing chat");
         previewFrame = studio.monitor(preview, this::displayedOutput);
+        // Fixed-layer transient source feedback; never changes the preview parent or aspect.
+        fallbackFeedbackBanner=studio.text("",13,TEXT);
+        fallbackFeedbackBanner.setGravity(Gravity.CENTER);
+        fallbackFeedbackBanner.setMinimumHeight(dp(48));
+        fallbackFeedbackBanner.setPadding(dp(8),dp(6),dp(8),dp(6));
+        fallbackFeedbackBanner.setBackground(studio.shape(PANEL,8,STROKE));
+        fallbackFeedbackBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        fallbackFeedbackBanner.setVisibility(View.INVISIBLE);
+        FrameLayout.LayoutParams feedbackSlot=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);
+        feedbackSlot.setMargins(dp(6),dp(6),dp(6),0);
+        previewFrame.addView(fallbackFeedbackBanner,feedbackSlot);
         monitorBody.addView(previewFrame,new LinearLayout.LayoutParams(-1,0,1));
         chat = new KickChatDock(this,studio,this::editChatChannel);
         chat.setId(R.id.kick_chat);
@@ -995,6 +1009,20 @@ public final class MainActivity extends Activity {
     }
     private void onSessionView(StreamSession.View next) {
         StreamSession.View old=sessionView; sessionView=next;
+        var feedback=fallbackFeedback.update(new FallbackFeedback.Snapshot(next.generation(),
+            next.state()==StreamSession.State.PUBLISHING,next.cameraHolding(),next.phoneFallbackActive()),
+            activityResumed && workspaceResumed);
+        if(feedback!=FallbackFeedback.Event.NONE && fallbackFeedbackBanner!=null){
+            fallbackFeedbackBanner.setText(switch(feedback){
+                case RECONNECTING -> "USB camera reconnecting • same broadcast";
+                case PHONE_PRESENTED -> "Rear phone camera active • same broadcast";
+                case USB_RESTORED -> "USB camera restored • same broadcast";
+                default -> "";
+            });
+            fallbackFeedbackBanner.setVisibility(View.VISIBLE);
+            ui.removeCallbacks(clearFallbackFeedback);ui.postDelayed(clearFallbackFeedback,3500);
+        }
+        if(next.state()!=StreamSession.State.PUBLISHING){ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();}
         if(next.state()==StreamSession.State.STOPPED && old.active()) {
             pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=false;
             if(phoneFallback!=null)phoneFallback.setChecked(false);
@@ -1014,6 +1042,7 @@ public final class MainActivity extends Activity {
             streamService=((StreamForegroundService.LocalBinder)binder).service();
             forcePreviewLayout=true;
             if(streamService.session().activeBroadcast()) showSetup=false;
+            fallbackFeedback.reset();
             streamService.attachListener(sessionListener);
             streamService.session().visible(activityResumed);
             forcePreviewLayout=false;
@@ -1027,7 +1056,7 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(pollDeviceStatus);pollDeviceStatus.run();
     }
     @Override protected void onResume(){super.onResume();activityResumed=true;if(streamService!=null)streamService.session().visible(true);}
-    @Override protected void onPause(){activityResumed=false;if(streamService!=null)streamService.session().visible(false);super.onPause();}
+    @Override protected void onPause(){activityResumed=false;ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();if(streamService!=null)streamService.session().visible(false);super.onPause();}
     @Override protected void onStop() {
         workspaceResumed=false;syncSettingsBack();if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
         if(streamService!=null){streamService.detachListener(sessionListener);streamService.session().detachPreview(previewOwner);streamService=null;}
