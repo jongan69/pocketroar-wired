@@ -136,6 +136,11 @@ public final class ForegroundContinuityDeviceTest {
     private static void prepareLab(Instrumentation inst, MainActivity a) {
         await("private lab source controls available", 10_000, () -> check(inst, () -> platform(a).isEnabled()));
         inst.runOnMainSync(() -> {
+            Button settings = a.findViewById(R.id.show_setup);
+            // Combined successor has an idle Settings screen. Use its real
+            // entry/exit controls, rather than starting from hidden controls.
+            if (settings != null && "Settings".contentEquals(settings.getText()) && settings.isShown())
+                settings.performClick();
             platform(a).setSelection(2);
             ((Spinner) a.findViewById(R.id.stream_output_orientation)).setSelection(StreamPolicy.Output.LANDSCAPE.ordinal());
             for (View v : views(a)) if (v instanceof CheckBox c) {
@@ -144,7 +149,7 @@ public final class ForegroundContinuityDeviceTest {
             }
         });
         inst.waitForIdleSync();
-        await("exact loopback synthetic quick start ready", 10_000, () -> check(inst, () -> {
+        await("exact loopback synthetic settings confirmed", 10_000, () -> check(inst, () -> {
             List<EditText> fields = new ArrayList<>();
             boolean synthetic = false;
             for (View v : views(a)) {
@@ -152,10 +157,15 @@ public final class ForegroundContinuityDeviceTest {
                 if (v instanceof CheckBox c && c.getText().toString().contains("Synthetic video")) synthetic = c.isChecked();
             }
             return fields.size() == 2 && SERVER.contentEquals(fields.get(0).getText())
-                && KEY.contentEquals(fields.get(1).getText()) && synthetic
-                && button(a, "Connect & start private test").isEnabled()
-                && attachedDirect(a);
+                && KEY.contentEquals(fields.get(1).getText()) && synthetic;
         }));
+        inst.runOnMainSync(() -> {
+            for (View v : views(a)) if (v instanceof Button b
+                && "Back to home".contentEquals(b.getText()) && b.isShown()) { b.performClick(); break; }
+        });
+        await("actual visible synthetic private start with valid preview", 10_000,
+            () -> check(inst, () -> button(a, "Connect & start private test").isEnabled()
+                && button(a, "Connect & start private test").isShown() && attachedDirect(a)));
     }
 
     private static boolean visibleLive(Instrumentation inst, MainActivity a) {
