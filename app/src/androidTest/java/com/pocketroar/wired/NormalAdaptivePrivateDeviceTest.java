@@ -66,13 +66,11 @@ public final class NormalAdaptivePrivateDeviceTest {
                     && ((CheckBox)field(a,"pattern")).isChecked();
             }));
             inst.runOnMainSync(() -> button(a,"Back to home").performClick());
-            await("visible private quick start", 10_000, () -> check(inst, () -> button(a,"Connect & start private test").isShown()
-                && button(a,"Connect & start private test").isEnabled()));
-            inst.runOnMainSync(() -> button(a,"Connect & start private test").performClick());
-            await("actual media sent to private receiver", 25_000, () -> check(inst, () -> {
-                TextView badge=a.findViewById(R.id.monitor_state);
-                return badge!=null && "LAB FEED".contentEquals(badge.getText());
-            }));
+            await("visible private preview action", 10_000, () -> check(inst, () -> button(a,"Connect source").isShown()
+                && button(a,"Connect source").isEnabled()));
+            inst.runOnMainSync(() -> button(a,"Connect source").performClick());
+            await("synthetic preview ready, not publishing", 20_000,
+                () -> check(inst, () -> button(a,"Go live").isEnabled()));
             Object[] owner={null}, audioEncoder={null}, audioSource={null}, policy={null};
             RtmpStream[] publisher={null};
             StressPatternSource scene=new StressPatternSource(true);
@@ -80,6 +78,26 @@ public final class NormalAdaptivePrivateDeviceTest {
             inst.runOnMainSync(() -> {
                 owner[0]=session(a);
                 publisher[0]=(RtmpStream)field(owner[0],"engine");
+                assertFalse("Fixture is staged before sending any media",publisher[0].isStreaming());
+                assertTrue("Local preview remains active",publisher[0].isOnPreview());
+                // Preparing bitmap frames after publication caused a real 770ms
+                // gap in the first device run. Stage locally instead and verify
+                // actual posted moving frames before the deliberate Go live action.
+                publisher[0].changeVideoSource(scene);
+            });
+            await("moving fixture rendered before opening receiver connection", 10_000,
+                () -> check(inst, () -> publisher[0].getVideoSource()==scene && !publisher[0].isStreaming()
+                    && scene.presentedFrames()>=30 && button(a,"Go live").isEnabled()));
+            inst.runOnMainSync(() -> button(a,"Go live").performClick());
+            await("actual media sent to private receiver", 25_000, () -> check(inst, () -> {
+                TextView badge=a.findViewById(R.id.monitor_state);
+                return badge!=null && "LAB FEED".contentEquals(badge.getText());
+            }));
+            inst.runOnMainSync(() -> {
+                assertSame(owner[0],session(a));
+                assertSame(publisher[0],field(owner[0],"engine"));
+                assertSame(scene,publisher[0].getVideoSource());
+                assertTrue(publisher[0].isStreaming());
                 policy[0]=normalPolicy(owner[0]);
                 assertNotNull("Actual normal controller must be active",policy[0]);
                 assertNull("Never run aggressive lab controller simultaneously",field(owner[0],"controller"));
@@ -91,9 +109,6 @@ public final class NormalAdaptivePrivateDeviceTest {
                 assertEquals(StreamPolicy.MIC_BITS,field(audioEncoder[0],"bitRate"));
                 assertEquals(StreamPolicy.MIC_HZ,field(audioEncoder[0],"sampleRate"));
                 launch[0]=((Number)field(field(owner[0],"sessionDiagnostics"),"start")).longValue();
-                // Replace initial synthetic pattern once; the measured interval uses
-                // this exact moving source and one publisher/audio encoder throughout.
-                publisher[0].changeVideoSource(scene);
             });
             for(int i=0;i<110;i++){
                 SystemClock.sleep(1000);

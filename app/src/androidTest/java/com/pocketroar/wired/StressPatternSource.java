@@ -18,6 +18,8 @@ import java.util.Random;
 final class StressPatternSource extends VideoSource {
     private final boolean movingScene;
     private volatile boolean active;
+    private volatile long presentedFrames;
+    long presentedFrames() {return presentedFrames;}
     StressPatternSource(){this(false);}
     StressPatternSource(boolean movingScene){this.movingScene=movingScene;}
     private HandlerThread worker;
@@ -34,6 +36,7 @@ final class StressPatternSource extends VideoSource {
         worker=new HandlerThread("lab-motion");worker.start();final HandlerThread thread=worker;
         handler=new Handler(worker.getLooper());final Handler loop=handler;
         active=true;
+        presentedFrames=0;
         loop.post(()->{
             Random rng=new Random(1024);
             Bitmap[] prepared;
@@ -77,6 +80,7 @@ final class StressPatternSource extends VideoSource {
                             }else canvas.drawBitmap(prepared[(int)(tick%prepared.length)],null,bounds,paint);
                         }
                         finally{output.unlockCanvasAndPost(canvas);}
+                        if(active&&worker==thread)presentedFrames++;
                     }catch(RuntimeException ignored){}
                     long now=SystemClock.uptimeMillis();
                     tick=Math.max(tick+1,((now-start)*30)/1000+1);
