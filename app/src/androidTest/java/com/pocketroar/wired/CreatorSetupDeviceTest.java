@@ -21,6 +21,8 @@ public final class CreatorSetupDeviceTest {
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             inst.waitForIdleSync();
+            inst.runOnMainSync(() -> ((Button)a.findViewById(R.id.show_setup)).performClick());
+            inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
                 List<View> views = new ArrayList<>(); collect(a.getWindow().getDecorView(), views);
                 Spinner platform = platform(views);

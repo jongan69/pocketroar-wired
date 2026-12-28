@@ -40,13 +40,13 @@ public final class ManufacturerModeConformanceTest {
         CameraProfile generic = CameraProfile.forVendor(1);
         int supported=0;
         for(int[] dims:DJI_DIMENSIONS) for(int fps:new int[]{24,25,30}) {
-            boolean actual=generic.matches(dims[0],dims[1],fps);
+            boolean actual=generic.plan(java.util.List.of(new CameraProfile.Mode(dims[0],dims[1],fps)), null) != null;
             assertEquals(dims[0]==1920 && dims[1]==1080 && fps==30,actual);
             if(actual) supported++;
         }
         assertEquals(1,supported);
         for(int[] dims:DJI_DIMENSIONS) for(int fps:new int[]{48,50,60}) {
-            assertFalse("Internal recording rate is not an accepted output rate",generic.matches(dims[0],dims[1],fps));
+            assertNull("Internal recording rate is not an accepted output rate",generic.plan(java.util.List.of(new CameraProfile.Mode(dims[0],dims[1],fps)),null));
         }
     }
 
@@ -54,6 +54,10 @@ public final class ManufacturerModeConformanceTest {
         assertEquals(1280,StreamPolicy.WIDTH);
         assertEquals(720,StreamPolicy.HEIGHT);
         assertEquals(30,StreamPolicy.FPS);
-        assertFalse(CameraProfile.forVendor(1).matches(1280,720,30));
+        var generic = CameraProfile.forVendor(1);
+        assertTrue(generic.matches(1280,720,30)); // lower-bandwidth request only
+        var hd = new CameraProfile.Mode(1920,1080,30);
+        assertEquals(hd,generic.plan(java.util.List.of(hd),null).first());
+        assertNull(generic.plan(java.util.List.of(),hd)); // no advertised support
     }
 }

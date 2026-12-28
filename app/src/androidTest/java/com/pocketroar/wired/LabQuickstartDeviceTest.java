@@ -30,6 +30,7 @@ public final class LabQuickstartDeviceTest {
         boolean stress=fixture!=0;
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         assertTrue(BuildConfig.WIRED_DEBUG_MODE);
+        if(android.os.Build.VERSION.SDK_INT>=33) inst.getUiAutomation().grantRuntimePermission(inst.getTargetContext().getPackageName(),android.Manifest.permission.POST_NOTIFICATIONS);
         assertNotNull(LabDefaults.validated(true,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY));
         if ("true".equals(InstrumentationRegistry.getArguments().getString("lab_loopback_required"))) {
             assertTrue("Host harness requires disposable loopback server",
@@ -41,10 +42,12 @@ public final class LabQuickstartDeviceTest {
         try{
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
+                button(a,"Settings").performClick();
                 for(View v:views(a))if(v instanceof Spinner s&&s.getCount()==4&&"Kick".equals(s.getItemAtPosition(0)))s.setSelection(2);
                 for(View v:views(a))if(v instanceof CheckBox c) {
                     if(c.getText().toString().contains("Synthetic video")) c.setChecked(true);
-                    if(c.getText().toString().contains("Adaptive bitrate")) c.setChecked(useAdaptive);
+                    if(c.getText().toString().startsWith("Adaptive video bitrate")) c.setChecked(false);
+                    if(c.getText().toString().contains("Adaptive bitrate and cadence")) c.setChecked(useAdaptive);
                 }
             });
             inst.waitForIdleSync();
@@ -54,8 +57,15 @@ public final class LabQuickstartDeviceTest {
                 assertEquals(2,fields.size());
                 assertTrue("Private fixture server was not selected", BuildConfig.WIRED_LAB_SERVER.equals(fields.get(0).getText().toString()));
                 assertTrue("Private fixture key was not selected", BuildConfig.WIRED_LAB_KEY.equals(fields.get(1).getText().toString()));
-                button(a,"Connect & start private test").performClick();
+                button(a,"Back to home").performClick();
             });
+            long visibleUntil=SystemClock.uptimeMillis()+8_000;boolean[] quickReady={false};
+            while(SystemClock.uptimeMillis()<visibleUntil&&!quickReady[0]){
+                inst.waitForIdleSync();inst.runOnMainSync(()->quickReady[0]=button(a,"Connect & start private test").isShown() && button(a,"Connect & start private test").isEnabled());
+                if(!quickReady[0])SystemClock.sleep(100);
+            }
+            assertTrue("Private fixture can start from Home",quickReady[0]);
+            inst.runOnMainSync(()->button(a,"Connect & start private test").performClick());
             long deadline=SystemClock.uptimeMillis()+22_000;
             boolean[] received={false};
             while(SystemClock.uptimeMillis()<deadline&&!received[0]){
@@ -136,7 +146,7 @@ public final class LabQuickstartDeviceTest {
             });
         }finally{inst.runOnMainSync(a::finish);}
     }
-    private static Object field(MainActivity a,String name){try{Field f=MainActivity.class.getDeclaredField(name);f.setAccessible(true);return f.get(a);}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
+    private static Object field(MainActivity a,String name){try{Field f=MainActivity.class.getDeclaredField("streamService");f.setAccessible(true);StreamForegroundService service=(StreamForegroundService)f.get(a);assertNotNull(service);Field state=StreamSession.class.getDeclaredField(name);state.setAccessible(true);return state.get(service.session());}catch(ReflectiveOperationException e){throw new AssertionError(e);}}
     private static List<View> views(MainActivity a){List<View> out=new ArrayList<>();collect(a.getWindow().getDecorView(),out);return out;}
     private static void collect(View v,List<View> out){out.add(v);if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),out);}
     private static Button button(MainActivity a,String label){for(View v:views(a))if(v instanceof Button b&&b.getText().toString().equalsIgnoreCase(label))return b;throw new AssertionError(label);}

@@ -34,13 +34,16 @@ import java.util.concurrent.TimeUnit;
 /** One clocked encoder-facing output. Each camera attempt owns a separate input BufferQueue. */
 final class StableCameraCompositor extends VideoSource {
     enum Phase { ORIGINAL, SLATE, REPLACEMENT }
-    private static final int W = StreamPolicy.WIDTH, H = StreamPolicy.HEIGHT;
+    private final int W, H;
+    private final StreamPolicy.Output outputFormat;
     private static final float[] SLATE_TRANSFORM = {1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,1,0,1};
     private static final int INPUT_W = 320, INPUT_H = 180;
     interface Observer {
         void cameraPresented(CameraRecovery.Identity identity);
         void slatePresented();
         void failure(String status);
+        default void phonePresented(long attemptToken) {}
+        default void phoneRetired(long attemptToken) {}
         default void candidateRetired() {}
         default void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) { candidateRetired(); }
     }
@@ -51,7 +54,9 @@ final class StableCameraCompositor extends VideoSource {
     private volatile Worker worker;
     private Worker retiringWorker;
 
-    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer, boolean fixtureMode) {
+    private StableCameraCompositor(Bitmap slate, Handler callbacks, Observer observer, boolean fixtureMode, StreamPolicy.Output output) {
+        this.outputFormat = Objects.requireNonNull(output);
+        W = output.width(); H = output.height();
         this.slate = slate;
         this.callbacks = callbacks;
         this.observer = observer;
@@ -59,16 +64,30 @@ final class StableCameraCompositor extends VideoSource {
     }
 
     static StableCameraCompositor experimental(boolean optedIn, Handler callbacks, Observer observer) {
+        return experimental(optedIn, callbacks, observer, StreamPolicy.Output.LANDSCAPE);
+    }
+
+    static StableCameraCompositor experimental(boolean optedIn, Handler callbacks, Observer observer, StreamPolicy.Output output) {
         if (!CameraRecovery.canArm(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE, false, optedIn))
             throw new IllegalArgumentException("Experimental camera recovery requires explicit owner opt-in");
         return new StableCameraCompositor(null, Objects.requireNonNull(callbacks),
-            Objects.requireNonNull(observer), false);
+            Objects.requireNonNull(observer), false, output);
     }
 
-    static StableCameraCompositor fixture() {
+    /** Portrait composition itself does not authorize broadcast gap recovery.
+     * The activity may warm the initial sole attachment; on loss it must stop
+     * unless the existing independent experimental recovery policy was armed. */
+    static StableCameraCompositor forPortrait(Handler callbacks, Observer observer, StreamPolicy.Output output) {
+        if (output != StreamPolicy.Output.PORTRAIT) throw new IllegalArgumentException("Portrait output required");
+        return new StableCameraCompositor(null, Objects.requireNonNull(callbacks), Objects.requireNonNull(observer), false, output);
+    }
+
+    static StableCameraCompositor fixture() { return fixture(StreamPolicy.Output.LANDSCAPE); }
+
+    static StableCameraCompositor fixture(StreamPolicy.Output output) {
         if (!BuildConfig.DEBUG || !BuildConfig.WIRED_DEBUG_MODE)
             throw new IllegalStateException("Requires a private debug lab");
-        return new StableCameraCompositor(null, null, null, true);
+        return new StableCameraCompositor(null, null, null, true, output);
     }
 
     private volatile Phase presented;
@@ -79,11 +98,14 @@ final class StableCameraCompositor extends VideoSource {
     private volatile boolean candidatePending;
 
     @Override public boolean create(int width, int height, int fps, int rotation) {
-        return width == W && height == H && fps == StreamPolicy.FPS && rotation == 0;
+        return outputFormat.acceptsBaseSource(width, height, fps, rotation);
     }
 
     @Override public OrientationConfig getOrientationConfig() {
-        return new OrientationConfig(0, false, OrientationForced.LANDSCAPE);
+        // The composed texture already has final orientation and dimensions.
+        // NONE + explicit fields prevents SDK orientation sensor from rotating it twice.
+        return outputFormat.portrait() ? new OrientationConfig(0, true, OrientationForced.NONE)
+            : new OrientationConfig(0, false, OrientationForced.LANDSCAPE);
     }
 
     @Override public boolean isRunning() { return worker != null; }
@@ -117,14 +139,14 @@ final class StableCameraCompositor extends VideoSource {
         if (current == null) throw new IllegalStateException("Bridge is not running");
         if (expected == null || timeoutMs < 1000 || timeoutMs > 30_000)
             throw new IllegalArgumentException("Select one UVC attachment and bound prewarm to 1–30 seconds");
-        if (candidatePending || presented != Phase.SLATE) return false;
+        if (candidatePending || current.phoneReleasePending || presented != Phase.SLATE) return false;
         // Reserve before posting; queue delay is part of the attempt deadline.
         candidatePending = true;
         long deadline = SystemClock.elapsedRealtime() + timeoutMs;
         Context app = c.getApplicationContext();
         boolean queued = current.handler.post(() -> {
             if (worker != current) return;
-            if (error != null || current.phase != Phase.SLATE || current.replacementTexture != null
+            if (error != null || current.phoneReleasePending || current.phase != Phase.SLATE || current.replacementTexture != null
                     || SystemClock.elapsedRealtime() >= deadline) {
                 candidatePending = false;
                 current.notifyRetired(expected, false);
@@ -136,11 +158,56 @@ final class StableCameraCompositor extends VideoSource {
         return queued;
     }
 
+    /** Held adapter: requires explicit current visible-session capability; no call site
+     * in the public session. Does not grant Android permission or promote FGS types. */
+    synchronized boolean warmPhone(Context c, long attemptToken, long timeoutMs,
+            PhoneFallbackOpenPermit currentOpenPermit) {
+        Worker current = worker;
+        if (current == null || fixtureMode || currentOpenPermit == null || !currentOpenPermit.getAsBoolean()
+                || attemptToken <= 0 || timeoutMs < 1000 || timeoutMs > 30_000
+                || c.checkSelfPermission(android.Manifest.permission.CAMERA)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        if (candidatePending || current.phoneReleasePending || presented != Phase.SLATE) return false;
+        candidatePending = true;
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        Context app = c.getApplicationContext();
+        boolean queued = current.handler.post(() -> {
+            if (worker != current) return;
+            if (error != null || current.phoneReleasePending || current.phase != Phase.SLATE || current.replacementTexture != null
+                    || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline) {
+                candidatePending = false;
+                current.notifyPhoneRetired(attemptToken);
+                return;
+            }
+            current.beginPhone(app, attemptToken, deadline,currentOpenPermit);
+        });
+        if (!queued) candidatePending = false;
+        return queued;
+    }
+
     boolean cameraAvailable() {
         Worker current = worker;
         CameraInputSource camera = current == null ? null : current.cameraCandidate;
         return current != null && worker == current && presented == Phase.REPLACEMENT
-            && !candidatePending && current.usbApproved && camera != null && camera.readyNow();
+            && !candidatePending && current.candidateApproved && camera instanceof UsbCameraSource && camera.readyNow();
+    }
+
+    /** Fence owner-directed phone retirement against a newer attachment. */
+    boolean retirePhone(long attemptToken) {
+        Worker current=worker;
+        if (current == null || attemptToken <= 0) return false;
+        return current.handler.post(() -> {
+            if (worker == current && current.stagedPhoneToken == attemptToken)
+                current.retireCandidate("Phone fallback retired; reconnecting slate");
+        });
+    }
+
+    boolean phoneAvailable(long attemptToken) {
+        Worker current = worker;
+        CameraInputSource camera = current == null ? null : current.cameraCandidate;
+        return current != null && worker == current && presented == Phase.REPLACEMENT
+            && !candidatePending && current.candidateApproved && current.stagedPhoneToken == attemptToken
+            && camera instanceof NativeFallbackCameraSource && camera.readyNow();
     }
 
     void delayReplacement(long delayMs) {
@@ -216,9 +283,8 @@ final class StableCameraCompositor extends VideoSource {
         final Surface output;
         final CountDownLatch cleaned = new CountDownLatch(1);
         final float[] transform = new float[16];
-        final FloatBuffer vertices = ByteBuffer.allocateDirect(16 * Float.BYTES)
-            .order(ByteOrder.nativeOrder()).asFloatBuffer()
-            .put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1});
+        final FloatBuffer vertices = mesh(new PortraitFraming.Crop(0,0,1,1));
+        final FloatBuffer cameraVertices = mesh(PortraitFraming.centerCrop(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, W, H));
         EGLDisplay display = EGL14.EGL_NO_DISPLAY;
         EGLContext context = EGL14.EGL_NO_CONTEXT;
         EGLSurface outWindow = EGL14.EGL_NO_SURFACE, inWindow = EGL14.EGL_NO_SURFACE;
@@ -226,7 +292,7 @@ final class StableCameraCompositor extends VideoSource {
         SurfaceTexture replacementTexture;
         Surface replacementSurface;
         volatile CameraInputSource cameraCandidate;
-        volatile boolean usbApproved;
+        volatile boolean candidateApproved;
         long nextIdentityCheckMs;
         volatile long candidateEpoch;
         volatile long presentationEpoch;
@@ -235,6 +301,11 @@ final class StableCameraCompositor extends VideoSource {
         Phase phase = fixtureMode ? Phase.ORIGINAL : Phase.SLATE;
         int slateProgram, slateTexture;
         CameraRecovery.Identity stagedIdentity;
+        volatile long stagedPhoneToken;
+        volatile boolean phoneReleasePending;
+        long releasedPhoneToken;
+        long phoneReleaseDeadline;
+        FloatBuffer phoneVertices;
         int program, externalTexture, pos, uv, matrix;
         boolean pendingInput, inputOutstanding, inputReady;
         long startUptime, tickOrdinal, inputTimeNs, clockNs;
@@ -243,6 +314,12 @@ final class StableCameraCompositor extends VideoSource {
             output = new Surface(texture);
             thread.start();
             handler = new Handler(thread.getLooper());
+        }
+
+        FloatBuffer mesh(PortraitFraming.Crop crop) {
+            return ByteBuffer.allocateDirect(16 * Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                .put(new float[]{-1,-1,crop.left(),crop.bottom(), 1,-1,crop.right(),crop.bottom(),
+                    -1,1,crop.left(),crop.top(), 1,1,crop.right(),crop.top()});
         }
 
         void initialize() {
@@ -282,7 +359,7 @@ final class StableCameraCompositor extends VideoSource {
 
         boolean beginCandidate(long deadline) {
             try {
-                openInput(W, H);
+                openInput(StreamPolicy.WIDTH, StreamPolicy.HEIGHT);
                 candidatePending = true;
                 candidateResult = "Waiting for replacement texture";
                 readiness = new RecoveryInputReadiness(deadline, USB_FRAME_STALL_MS);
@@ -308,7 +385,7 @@ final class StableCameraCompositor extends VideoSource {
                         // The current USB lifecycle has proven an actual frame. Independently
                         // require a latched drawable input and successful output swap before cutover.
                         if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate != null)
-                            usbApproved = true;
+                            candidateApproved = true;
                     }
                     @Override public void lost(String status) {
                         // Retire this input queue before the supervisor starts its next attempt.
@@ -321,7 +398,7 @@ final class StableCameraCompositor extends VideoSource {
                     }
                 }, expected);
                 cameraCandidate = camera;
-                if (!camera.init(W, H, StreamPolicy.FPS, 0))
+                if (!camera.init(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS, 0))
                     throw new IllegalStateException("Camera candidate rejected output format");
                 if (worker != this || SystemClock.elapsedRealtime() >= deadline) {
                     retireCandidate("Camera attempt expired before opening USB");
@@ -331,6 +408,33 @@ final class StableCameraCompositor extends VideoSource {
             } catch (RuntimeException e) {
                 retireCandidate("USB candidate setup failed");
             }
+        }
+
+        void beginPhone(Context app, long token, long deadline, PhoneFallbackOpenPermit currentOpenPermit) {
+            stagedPhoneToken = token;
+            if (!beginCandidate(deadline)) return;
+            final long epoch = candidateEpoch;
+            try {
+                NativeFallbackCameraSource camera = new NativeFallbackCameraSource(app,handler,new CameraInputSource.Observer() {
+                    @Override public void waiting(String ignored) {}
+                    @Override public void ready(String ignored) {
+                        if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate instanceof NativeFallbackCameraSource)
+                            candidateApproved = true;
+                    }
+                    @Override public void lost(String status) {
+                        if (worker == Worker.this && candidateEpoch == epoch) retireCandidate(status);
+                    }
+                },outputFormat,currentOpenPermit);
+                cameraCandidate = camera;
+                if (!camera.init(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS, 0))
+                    throw new IllegalStateException("Phone candidate format unavailable");
+                phoneVertices = ByteBuffer.allocateDirect(16*Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    .put(camera.compositorMesh(W,H));
+                if (worker != this || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
+                    throw new IllegalStateException("Phone candidate opening expired");
+                replacementTexture.setDefaultBufferSize(camera.captureWidth(),camera.captureHeight());
+                camera.start(replacementTexture);
+            } catch(RuntimeException e) { retireCandidate("Phone candidate setup failed; slate retained"); }
         }
 
         void openInput(int width, int height) {
@@ -358,9 +462,11 @@ final class StableCameraCompositor extends VideoSource {
         void retireCandidate(String reason) { retireCandidate(reason, false); }
         void retireCandidate(String reason, boolean permissionDenied) {
             CameraRecovery.Identity retiredAttachment = stagedIdentity;
+            long retiredPhone = stagedPhoneToken;
+            if(retiredPhone!=0 && cameraCandidate instanceof NativeFallbackCameraSource) phoneReleasePending=true;
             ++candidateEpoch;
             candidatePending = false;
-            usbApproved = false;
+            candidateApproved = false;
             nextIdentityCheckMs = 0;
             pendingInput = inputOutstanding = inputReady = false;
             inputTimeNs = 0;
@@ -368,10 +474,22 @@ final class StableCameraCompositor extends VideoSource {
             readiness = null;
             phase = Phase.SLATE;
             stagedIdentity = null;
+            stagedPhoneToken = 0;
+            phoneVertices = null;
             candidateResult = reason;
             CameraInputSource candidate = cameraCandidate;
             cameraCandidate = null;
-            if (candidate != null) candidate.release();
+            boolean waitForPhoneClose=retiredPhone!=0 && candidate instanceof NativeFallbackCameraSource;
+            if(waitForPhoneClose) {
+                phoneReleasePending=true;releasedPhoneToken=retiredPhone;
+                phoneReleaseDeadline=SystemClock.elapsedRealtime()+CameraRecovery.ATTEMPT_MS;
+                ((NativeFallbackCameraSource)candidate).retire(()->{
+                    if(worker==this && phoneReleasePending && releasedPhoneToken==retiredPhone){
+                        phoneReleasePending=false;releasedPhoneToken=phoneReleaseDeadline=0;
+                        notifyPhoneRetired(retiredPhone);
+                    }
+                });
+            } else if (candidate != null) candidate.release();
             // Each attempt owns a fresh GL name and BufferQueue. Never reconnect the
             // next helper to a surface whose old async producer is being released.
             if (replacementTexture != null) {
@@ -383,7 +501,10 @@ final class StableCameraCompositor extends VideoSource {
                 GLES20.glDeleteTextures(1, new int[]{externalTexture}, 0);
                 externalTexture = 0;
             }
-            notifyRetired(retiredAttachment, permissionDenied);
+            if (retiredPhone != 0) {
+                if(!waitForPhoneClose){phoneReleasePending=false;notifyPhoneRetired(retiredPhone);}
+                else candidateResult="Waiting for exact rear camera release";
+            } else notifyRetired(retiredAttachment, permissionDenied);
         }
 
         void notifyRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
@@ -391,6 +512,14 @@ final class StableCameraCompositor extends VideoSource {
                 long epoch = candidateEpoch;
                 callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(attachment, permissionDenied); });
             }
+        }
+
+        void notifyPhoneRetired(long token) {
+            // One input can be staged only after the session receives this actual
+            // post-release notification. A late callback cannot identify a new input.
+            if (observer != null && worker == this) callbacks.post(() -> {
+                if (worker == this) observer.phoneRetired(token);
+            });
         }
 
         void tick() {
@@ -427,18 +556,21 @@ final class StableCameraCompositor extends VideoSource {
                 if (readiness != null) {
                     switch (readiness.state(SystemClock.elapsedRealtime())) {
                         case TIMED_OUT -> retireCandidate("Candidate timed out without a drawable frame");
-                        case STALLED -> retireCandidate("USB frames stopped; slate restored");
+                        case STALLED -> retireCandidate("Camera frames stopped; slate restored");
                         default -> {}
                     }
                 }
 
                 long nowMs = SystemClock.elapsedRealtime();
-                if (cameraCandidate != null && usbApproved && nowMs >= nextIdentityCheckMs) {
+                if(phoneReleasePending && nowMs>=phoneReleaseDeadline){
+                    fail(new IllegalStateException("Rear camera close was not acknowledged"));return;
+                }
+                if (cameraCandidate != null && candidateApproved && (cameraCandidate instanceof NativeFallbackCameraSource || nowMs >= nextIdentityCheckMs)) {
                     nextIdentityCheckMs = nowMs + 500;
-                    if (!cameraCandidate.readyNow()) retireCandidate("USB attachment or permission changed; slate restored");
+                    if (!cameraCandidate.readyNow()) retireCandidate("Camera attachment or permission changed; slate restored");
                 }
                 Phase frame = phase;
-                if (inputReady && (cameraCandidate == null || usbApproved)) {
+                if (inputReady && (cameraCandidate == null || candidateApproved)) {
                     try {
                         sample();
                         if (readiness == null || readiness.eligibleForOutput(SystemClock.elapsedRealtime()))
@@ -461,13 +593,13 @@ final class StableCameraCompositor extends VideoSource {
                 if (readiness != null && frame == Phase.REPLACEMENT
                         && readiness.presented(SystemClock.elapsedRealtime())) {
                     candidatePending = false;
-                    candidateResult = "Replacement USB texture presented";
+                    candidateResult = stagedPhoneToken != 0 ? "Replacement phone texture presented" : "Replacement USB texture presented";
                 }
                 if (readiness != null && frame == Phase.REPLACEMENT
                         && readiness.state(SystemClock.elapsedRealtime()) != RecoveryInputReadiness.State.LIVE) {
                     // EGL swap cannot be cancelled if it crossed the deadline in flight.
                     // Do not signal camera-ready; the next submitted frame is slate.
-                    retireCandidate("USB candidate deadline passed during output swap");
+                    retireCandidate("Camera candidate deadline passed during output swap");
                     if (worker == this) handler.post(this::tick);
                     return;
                 }
@@ -478,7 +610,10 @@ final class StableCameraCompositor extends VideoSource {
                     }
                     presented = frame;
                     if (frame == Phase.SLATE) notifyPresented(null);
-                    else if (frame == Phase.REPLACEMENT) notifyPresented(stagedIdentity);
+                    else if (frame == Phase.REPLACEMENT) {
+                        if (stagedPhoneToken != 0) notifyPhonePresented(stagedPhoneToken);
+                        else notifyPresented(stagedIdentity);
+                    }
                 }
                 phaseFrames++;
                 phase = frame;
@@ -497,6 +632,15 @@ final class StableCameraCompositor extends VideoSource {
                     || (identity != null && candidateEpoch != candidate)) return;
                 if (identity == null) observer.slatePresented();
                 else observer.cameraPresented(identity);
+            });
+        }
+
+        void notifyPhonePresented(long token) {
+            if (observer == null) return;
+            long transition=++presentationEpoch, candidate=candidateEpoch;
+            callbacks.post(() -> {
+                if (worker == this && presentationEpoch == transition && candidateEpoch == candidate)
+                    observer.phonePresented(token);
             });
         }
 
@@ -520,10 +664,14 @@ final class StableCameraCompositor extends VideoSource {
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     paint.setColor(Color.rgb(94, 242, 186));
                     paint.setTextSize(35);
-                    canvas.drawText("POCKETROAR / WIRED", 72, 110, paint);
+                    paint.setTextAlign(Paint.Align.CENTER);
+                    canvas.drawText("POCKETROAR / WIRED", W / 2f, H * .17f, paint);
                     paint.setColor(Color.WHITE);
                     paint.setTextSize(65);
-                    canvas.drawText("Camera reconnecting", 72, 325, paint);
+                    float max = W * .84f;
+                    float measured = paint.measureText("Camera reconnecting");
+                    if (measured > max) paint.setTextSize(65 * max / measured);
+                    canvas.drawText("Camera reconnecting", W / 2f, H * .46f, paint);
                 }
                 GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, image, 0);
                 check(GLES20.glGetError() == GLES20.GL_NO_ERROR, "slate upload");
@@ -536,7 +684,7 @@ final class StableCameraCompositor extends VideoSource {
             matrixDraw(slateProgram, GLES20.GL_TEXTURE_2D, slateTexture,
                 GLES20.glGetAttribLocation(slateProgram, "position"),
                 GLES20.glGetAttribLocation(slateProgram, "uv"),
-                GLES20.glGetUniformLocation(slateProgram, "transform"), SLATE_TRANSFORM);
+                GLES20.glGetUniformLocation(slateProgram, "transform"), SLATE_TRANSFORM, vertices);
         }
 
         void marker(int width, int height, float r, float g, float b) {
@@ -553,22 +701,22 @@ final class StableCameraCompositor extends VideoSource {
         }
 
         void sample() {
-            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform);
+            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform, phoneVertices == null ? cameraVertices : phoneVertices);
         }
 
-        void matrixDraw(int program, int target, int texture, int pos, int uv, int matrix, float[] transform) {
+        void matrixDraw(int program, int target, int texture, int pos, int uv, int matrix, float[] transform, FloatBuffer mesh) {
             GLES20.glViewport(0, 0, W, H);
             GLES20.glUseProgram(program);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(target, texture);
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "camera"), 0);
             GLES20.glUniformMatrix4fv(matrix, 1, false, transform, 0);
-            vertices.position(0);
+            mesh.position(0);
             GLES20.glEnableVertexAttribArray(pos);
-            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, vertices);
-            vertices.position(2);
+            GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 16, mesh);
+            mesh.position(2);
             GLES20.glEnableVertexAttribArray(uv);
-            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, vertices);
+            GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, mesh);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
             GLES20.glDisableVertexAttribArray(pos);
             GLES20.glDisableVertexAttribArray(uv);
@@ -601,6 +749,7 @@ final class StableCameraCompositor extends VideoSource {
         void cleanup() {
             try {
                 if (readiness != null || cameraCandidate != null) retireCandidate("Replacement candidate stopped");
+                // Pending native Camera2 closure has its own callback looper; it must outlive EGL teardown.
                 if (replacementTexture != null) replacementTexture.setOnFrameAvailableListener(null);
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);

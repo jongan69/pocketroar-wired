@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from subprocess import CompletedProcess
-from run_private_adb_lab import commands, instrumentation_passed, metric_lines, sender_gate, run, PROFILES
+from run_private_adb_lab import commands, instrumentation_passed, metric_lines, sender_gate, run, PROFILES, home_gate, HOME_PHASES
 
 class PrivateAdbLabTests(unittest.TestCase):
     def test_every_profile_is_loopback_and_exact_single_test(self):
@@ -30,6 +30,29 @@ class PrivateAdbLabTests(unittest.TestCase):
         self.assertTrue(sender_gate({**evidence, "audio_packets_dropped": 1}, 210, "adaptive-endurance"))
         self.assertTrue(sender_gate({**evidence, "end_requested_fps": 20}, 210, "adaptive-endurance"))
         self.assertTrue(sender_gate(evidence, 66, "adaptive-moving"))
+    def test_home_plan_targets_only_one_private_receiver_and_actual_lifecycle(self):
+        _, receiver, relay, instrument, qualify, _, _ = commands("adb", "serial", "home", pathlib.Path("/tmp/test.flv"))
+        self.assertIn("-flush_packets", receiver)
+        self.assertIn("100:8000", relay)
+        self.assertIn("foreground_home_lab", instrument)
+        self.assertIn("com.pocketroar.wired.ForegroundContinuityDeviceTest#homeAndActivityRecreationKeepOnePrivatePublisherUntilStop", instrument)
+        self.assertIn("--min-video-pps", qualify)
+    def test_home_gate_requires_real_receiver_growth_and_all_phases(self):
+        def raw(times):
+            return "\n".join("INSTRUMENTATION_STATUS: home_phase="+name+","+str(ts) for name,ts in zip(HOME_PHASES,times))
+        ok=raw([1000,2000,14000,18000,22000,26000,30000])
+        resumed=[(i,40_000+i*2048) for i in range(3)]
+        samples=[(i,10_000+i*2048) for i in range(11)]
+        self.assertTrue(home_gate(ok,samples,resumed)["pass"])
+        self.assertFalse(home_gate(ok,[(i,10_000) for i in range(11)],resumed)["pass"])
+        self.assertFalse(home_gate(ok,[(i,0 if i<10 else 30_000) for i in range(11)],resumed)["pass"])
+        self.assertFalse(home_gate(ok,[(i,10_000+i*2048) for i in range(5)],resumed)["pass"])
+        self.assertFalse(home_gate(ok,[(i,10_000+i*2048) for i in range(6)],resumed)["pass"])
+        self.assertFalse(home_gate(raw([1000,2000,13999,18000,22000,26000,30000]),samples,resumed)["pass"])
+        self.assertFalse(home_gate(raw([1000,2000,14000,18000,22000]),samples,resumed)["pass"])
+        self.assertFalse(home_gate(ok+"\nINSTRUMENTATION_STATUS: home_phase=explicit-stop,31000",samples,resumed)["pass"])
+        self.assertFalse(home_gate("OK (1 test)",samples,resumed)["pass"])
+        self.assertFalse(home_gate(ok,samples,[(0,30_000),(1,30_000)])["pass"])
     def test_running_app_is_not_force_stopped(self):
         with tempfile.TemporaryDirectory() as tmp, patch("run_private_adb_lab.adb_call") as adb, patch("run_private_adb_lab.subprocess.Popen") as popen:
             adb.side_effect = [CompletedProcess([], 0, "device\n", ""), CompletedProcess([], 0, "1234\n", "")]

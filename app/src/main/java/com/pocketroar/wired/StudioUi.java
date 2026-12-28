@@ -148,12 +148,14 @@ final class StudioUi {
         return spinner;
     }
 
-    FrameLayout monitor(SurfaceView preview) {
+    FrameLayout monitor(SurfaceView preview) { return monitor(preview, () -> StreamPolicy.Output.LANDSCAPE); }
+
+    FrameLayout monitor(SurfaceView preview, java.util.function.Supplier<StreamPolicy.Output> output) {
         FrameLayout frame = new FrameLayout(context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 super.onMeasure(widthSpec, heightSpec);
                 PreviewFit.Size fit = PreviewFit.inside(getMeasuredWidth() - getPaddingLeft() - getPaddingRight(),
-                    getMeasuredHeight() - getPaddingTop() - getPaddingBottom());
+                    getMeasuredHeight() - getPaddingTop() - getPaddingBottom(), output.get());
                 preview.measure(MeasureSpec.makeMeasureSpec(fit.width(), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(fit.height(), MeasureSpec.EXACTLY));
             }

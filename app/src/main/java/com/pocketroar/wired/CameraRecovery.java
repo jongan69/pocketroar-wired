@@ -26,6 +26,7 @@ final class CameraRecovery {
     boolean holding() { return !closed && current != null && deadline != 0; }
     boolean ready() { return !closed && current != null && deadline == 0; }
     Identity presentedIdentity() { return ready() ? current : null; }
+    long holdDeadline() { return holding() ? deadline : 0; }
     boolean expired(long now) { return !closed && deadline != 0 && now >= deadline; }
     boolean canAttempt(Identity candidate, boolean pending, long now) {
         // A changed enumeration clears a previous explicit permission denial. A

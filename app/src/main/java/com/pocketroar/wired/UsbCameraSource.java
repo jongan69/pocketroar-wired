@@ -136,6 +136,13 @@ final class UsbCameraSource extends CameraInputSource {
         } catch (RuntimeException ignored) { return null; }
     }
 
+    static boolean hasPermission(Context context, CameraRecovery.Identity expected) {
+        try {
+            UsbDevice actual=soleVideoDevice(context); UsbManager manager=context.getSystemService(UsbManager.class);
+            return expected!=null && actual!=null && expected.equals(recoveryIdentity(actual)) && manager!=null && manager.hasPermission(actual);
+        } catch(RuntimeException ignored){return false;}
+    }
+
     @Override synchronized boolean readyNow() {
         try {
             UsbDevice d = soleVideoDevice();
@@ -163,7 +170,8 @@ final class UsbCameraSource extends CameraInputSource {
         stage = inspect(context);
         observer.waiting(stage);
         ICameraHelper.StateCallback callback = new ICameraHelper.StateCallback() {
-            private final AtomicBoolean firstFrameQueued = new AtomicBoolean();
+            private CameraProfile.ModeAttempt modeAttempt;
+            private boolean surfaceAttached;
             // Pinned CameraHelper delivers state callbacks on its main Handler. The raw
             // frame callback is a native producer thread; post its admission below.
             boolean owns() { return helper == h && running && lifecycle == attempt; }
@@ -191,9 +199,9 @@ final class UsbCameraSource extends CameraInputSource {
             // Both independent witnesses use exactly the same one-shot gate.
             // No raw callback or SurfaceTexture poll can be used after a stop,
             // detach, changed permission, replacement helper, or ambiguous USB inventory.
-            void admitFrame(UsbDevice d, CameraProfile profile, Size real, String evidence) {
+            void admitFrame(UsbDevice d, CameraProfile profile, Size real, int epoch, String evidence) {
                 synchronized (UsbCameraSource.this) {
-                    if (!owns()) return;
+                    if (!owns() || modeAttempt == null || !modeAttempt.accepts(epoch)) return;
                     UsbDevice current = soleVideoDevice();
                     if (!admitted(attempt.firstFrame(identity(d), identity(current), permitted(current)))) return;
                     try { h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW); }
@@ -201,7 +209,7 @@ final class UsbCameraSource extends CameraInputSource {
                 }
                 observer.ready(profile.label() + " USB frame received (" + evidence + "): " + real.width + "x" + real.height + " at " + real.fps + " fps (library mode); output 720p30.");
             }
-            void watchSurfaceFrames(UsbDevice d, CameraProfile profile, Size real, PreviewFrameEvidence evidence) {
+            void watchSurfaceFrames(UsbDevice d, CameraProfile profile, Size real, int epoch, PreviewFrameEvidence evidence) {
                 if (evidence == null) return;
                 // RootEncoder owns updateTexImage() and its frame listener.
                 // Read only the current input texture's timestamp. Re-rendering
@@ -210,14 +218,14 @@ final class UsbCameraSource extends CameraInputSource {
                     @Override public void run() {
                         boolean usable;
                         synchronized (UsbCameraSource.this) {
-                            if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.WAITING_FRAME) return;
+                            if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.WAITING_FRAME || !modeAttempt.accepts(epoch)) return;
                             try {
                                 if (texture.isReleased()) return;
                                 usable = evidence.observe(texture.getTimestamp());
                             } catch (RuntimeException ignored) { return; } // raw callback/timeout still applies
                             if (!usable) { ui.postDelayed(this, 150); return; }
                         }
-                        admitFrame(d, profile, real, "advancing preview frames");
+                        admitFrame(d, profile, real, epoch, "advancing preview frames");
                     }
                 }, 150);
             }
@@ -260,15 +268,6 @@ final class UsbCameraSource extends CameraInputSource {
                     try {
                         CameraProfile profile = CameraProfile.forVendor(d.getVendorId());
                         Size real = h.getPreviewSize();
-                        if (expectedAttachment == null) {
-                            if (real == null || real.type != UVCCamera.UVC_VS_FRAME_MJPEG ||
-                                !profile.matches(real.width, real.height, real.fps)) {
-                                unavailable("USB camera library did not report the requested landscape MJPEG mode. Check camera USB settings.");
-                                return;
-                            }
-                            startFrames(d, profile, real);
-                            return;
-                        }
                         // The pinned UVC implementation exposes real descriptors only after USB open.
                         // It can fall back from our initial requested mode to an arbitrary default.
                         // Negotiate against this new attachment, never carry the last camera's mode.
@@ -285,45 +284,54 @@ final class UsbCameraSource extends CameraInputSource {
                             unavailable("This USB camera advertises no supported landscape MJPEG 30 fps mode."); return;
                         }
                         CameraProfile.Mode opened = mode(real);
-                        CameraProfile.Mode selected = profile.recoveryMode(modes, opened);
-                        if (selected == null) {
+                        CameraProfile.Plan plan = profile.plan(modes, opened);
+                        if (plan == null) {
                             unavailable("No supported landscape MJPEG 30 fps mode for this USB camera."); return;
                         }
-                        if (selected.equals(opened)) { startFrames(d, profile, real); return; }
-                        stage = "Negotiating this USB camera's advertised " + selected.width() + "×" + selected.height() + " MJPEG mode.";
-                        observer.waiting(stage);
-                        h.setPreviewSize(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, selected.width(), selected.height(),
-                            selected.fps(), Collections.singletonList(selected.fps())));
-                        // setPreviewSize is asynchronous in the bundled helper. Never start preview
-                        // until the actual mode readback matches. At most one mode change per attempt.
-                        long until = SystemClock.elapsedRealtime() + 2_000;
-                        ui.post(new Runnable() {
-                            @Override public void run() {
-                                synchronized (UsbCameraSource.this) {
-                                    if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.WAITING_FRAME) return;
-                                    UsbDevice current = soleVideoDevice();
-                                    if (!identity(d).equals(identity(current)) || !permitted(current)) {
-                                        unavailable("USB attachment or permission changed during mode negotiation."); return;
-                                    }
-                                    Size reported = h.getPreviewSize();
-                                    if (selected.equals(mode(reported))) { startFrames(d, profile, reported); return; }
-                                    if (SystemClock.elapsedRealtime() >= until) {
-                                        unavailable("USB camera did not accept its advertised landscape mode."); return;
-                                    }
-                                    ui.postDelayed(this, 100);
-                                }
-                            }
-                        });
+                        modeAttempt = new CameraProfile.ModeAttempt(plan);
+                        configureMode(d, profile, real);
                     } catch (RuntimeException ignored) {
                         unavailable("USB preview setup failed. Reconnect the camera in USB Streaming or Webcam mode.");
                     }
                 }
             }
+            // The helper serializes stop/size/start on its own async handler.
+            // Read back the exact negotiated mode before attaching any new witness.
+            void configureMode(UsbDevice d, CameraProfile profile, Size real) {
+                int epoch = modeAttempt.epoch();
+                CameraProfile.Mode selected = modeAttempt.current();
+                if (selected.equals(mode(real))) { startFrames(d, profile, real, epoch); return; }
+                stage = "Negotiating this USB camera's advertised " + selected.width() + "×" + selected.height() + " MJPEG mode.";
+                observer.waiting(stage);
+                h.setPreviewSize(new Size(UVCCamera.UVC_VS_FRAME_MJPEG, selected.width(), selected.height(),
+                    selected.fps(), Collections.singletonList(selected.fps())));
+                long until = SystemClock.elapsedRealtime() + 2_000;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        synchronized (UsbCameraSource.this) {
+                            if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.WAITING_FRAME || !modeAttempt.accepts(epoch)) return;
+                            UsbDevice current = soleVideoDevice();
+                            if (!identity(d).equals(identity(current)) || !permitted(current)) {
+                                unavailable("USB attachment or permission changed during mode negotiation."); return;
+                            }
+                            Size reported;
+                            try { reported = h.getPreviewSize(); }
+                            catch (RuntimeException ignored) { unavailable("USB mode readback failed."); return; }
+                            if (selected.equals(mode(reported))) { startFrames(d, profile, reported, epoch); return; }
+                            if (SystemClock.elapsedRealtime() >= until) {
+                                unavailable("USB camera did not accept its advertised landscape mode."); return;
+                            }
+                            ui.postDelayed(this, 100);
+                        }
+                    }
+                });
+            }
+
             CameraProfile.Mode mode(Size size) {
                 return size == null || size.type != UVCCamera.UVC_VS_FRAME_MJPEG ? null
                     : new CameraProfile.Mode(size.width, size.height, size.fps);
             }
-            void startFrames(UsbDevice d, CameraProfile profile, Size real) {
+            void startFrames(UsbDevice d, CameraProfile profile, Size real, int epoch) {
                 try {
                     stage = "USB camera opened; waiting for actual MJPEG frames or advancing preview images.";
                     observer.waiting(stage);
@@ -331,17 +339,34 @@ final class UsbCameraSource extends CameraInputSource {
                     try {
                         if (!texture.isReleased()) previewEvidence = new PreviewFrameEvidence(texture.getTimestamp());
                     } catch (RuntimeException ignored) { /* The native callback remains available. */ }
-                    h.addSurface(sessionPipe, false);
+                    if (!surfaceAttached) { h.addSurface(sessionPipe, false); surfaceAttached = true; }
+                    AtomicBoolean firstFrameQueued = new AtomicBoolean();
                     try {
                         h.setFrameCallback(buffer -> {
                             if (buffer == null || !buffer.hasRemaining() || !firstFrameQueued.compareAndSet(false, true)) return;
-                            ui.post(() -> admitFrame(d, profile, real, "native frame callback"));
+                            ui.post(() -> admitFrame(d, profile, real, epoch, "native frame callback"));
                         }, UVCCamera.PIXEL_FORMAT_RAW);
                     } catch (RuntimeException ignored) {
                         // Some helpers don't expose raw callbacks; actual advancing frames still required.
                     }
                     h.startPreview();
-                    watchSurfaceFrames(d, profile, real, previewEvidence);
+                    watchSurfaceFrames(d, profile, real, epoch, previewEvidence);
+                    ui.postDelayed(() -> {
+                        synchronized (UsbCameraSource.this) {
+                            if (!owns() || attempt.stage() != UsbPreviewLifecycle.Stage.WAITING_FRAME || !modeAttempt.accepts(epoch)) return;
+                            UsbDevice current = soleVideoDevice();
+                            if (!identity(d).equals(identity(current)) || !permitted(current)) {
+                                unavailable("USB attachment or permission changed while waiting for frames."); return;
+                            }
+                            if (!modeAttempt.advance()) return; // existing session timeout handles final failure
+                            try {
+                                // Fence old callback/poll before queueing stop and reconfiguration.
+                                h.setFrameCallback(null, UVCCamera.PIXEL_FORMAT_RAW);
+                                h.stopPreview();
+                                configureMode(d, profile, null);
+                            } catch (RuntimeException ignored) { unavailable("USB fallback preview mode failed."); }
+                        }
+                    }, 4_000);
                 } catch (RuntimeException ignored) { unavailable("USB camera preview setup failed."); }
             }
 

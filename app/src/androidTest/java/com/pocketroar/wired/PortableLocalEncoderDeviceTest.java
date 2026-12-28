@@ -33,6 +33,14 @@ public final class PortableLocalEncoderDeviceTest {
     private static final int MIN_FRAMES = 30; // functional smoke, not 30 fps qualification
 
     @Test(timeout=75_000) public void syntheticSourceRecordsDecodableLocalH264WithoutNetwork() throws Exception {
+        recordSynthetic(StreamPolicy.Output.LANDSCAPE);
+    }
+
+    @Test(timeout=75_000) public void portraitSyntheticSourceRecordsDecodableLocalH264WithoutNetwork() throws Exception {
+        recordSynthetic(StreamPolicy.Output.PORTRAIT);
+    }
+
+    private void recordSynthetic(StreamPolicy.Output format) throws Exception {
         assertTrue("Run the disposable debug variant",BuildConfig.WIRED_DEBUG_MODE);
         assertEquals("rtmp://127.0.0.1:19355/live",BuildConfig.WIRED_LAB_SERVER);
         assertEquals("wired-test",BuildConfig.WIRED_LAB_KEY);
@@ -42,7 +50,7 @@ public final class PortableLocalEncoderDeviceTest {
         final CountDownLatch firstFrame=new CountDownLatch(1),recording=new CountDownLatch(1);
         final AtomicReference<String> network=new AtomicReference<>();
         final AtomicReference<Exception> recordError=new AtomicReference<>();
-        PatternSource source=new PatternSource(firstFrame::countDown);
+        PatternSource source=new PatternSource(firstFrame::countDown, format);
         RtmpStream engine=new RtmpStream(context,new ConnectChecker(){
             private void unexpected(String event){network.compareAndSet(null,event);}
             @Override public void onConnectionStarted(String ignored){unexpected("connect");}
@@ -56,7 +64,7 @@ public final class PortableLocalEncoderDeviceTest {
         try {
             engine.setVideoCodec(VideoCodec.H264);
             assertTrue("720p30 surface H264 preparation",engine.prepareVideo(StreamPolicy.WIDTH,
-                StreamPolicy.HEIGHT,StreamPolicy.bitrate(0),StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0));
+                StreamPolicy.HEIGHT,StreamPolicy.bitrate(0),StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,format.rotation()));
             assertTrue("No-mic audio source preparation",engine.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS));
             engine.startRecord(output.getAbsolutePath(),RecordController.RecordTracks.VIDEO,new RecordController.Listener(){
                 @Override public void onStatusChange(RecordController.Status status){
@@ -89,7 +97,7 @@ public final class PortableLocalEncoderDeviceTest {
             assertFalse("No streaming session after Stop",engine.isStreaming());
             assertNull("No network connect/auth callback",network.get());
             assertTrue("Nonempty synthetic recording",output.isFile()&&output.length()>1024);
-            int decoded=decodeVideo(output);
+            int decoded=decodeVideo(output,format);
             assertTrue("Functional minimum decoded frames; not a frame-rate benchmark",decoded>=MIN_FRAMES);
             assertMotion(output);
             assertContinuityAcrossRequest(output);
@@ -129,7 +137,7 @@ public final class PortableLocalEncoderDeviceTest {
         } finally { extractor.release(); }
     }
 
-    private static int decodeVideo(File file) throws Exception {
+    private static int decodeVideo(File file, StreamPolicy.Output output) throws Exception {
         MediaExtractor extractor=new MediaExtractor();
         MediaCodec decoder=null;
         boolean started=false;
@@ -138,8 +146,8 @@ public final class PortableLocalEncoderDeviceTest {
             assertEquals("Video-only fixture: no audio or other tracks",1,extractor.getTrackCount());
             MediaFormat format=extractor.getTrackFormat(0);
             assertEquals("video/avc",format.getString(MediaFormat.KEY_MIME));
-            assertEquals(StreamPolicy.WIDTH,format.getInteger(MediaFormat.KEY_WIDTH));
-            assertEquals(StreamPolicy.HEIGHT,format.getInteger(MediaFormat.KEY_HEIGHT));
+            assertEquals(output.width(),format.getInteger(MediaFormat.KEY_WIDTH));
+            assertEquals(output.height(),format.getInteger(MediaFormat.KEY_HEIGHT));
             extractor.selectTrack(0);
             decoder=MediaCodec.createDecoderByType("video/avc");
             decoder.configure(format,null,null,0);

@@ -1,0 +1,311 @@
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/jni/UVCCamera/UVCPreview.cpp b/third_party/UVCAndroid/libuvccamera/src/main/jni/UVCCamera/UVCPreview.cpp
+index fd2433f..7cb1d86 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/jni/UVCCamera/UVCPreview.cpp
++++ b/third_party/UVCAndroid/libuvccamera/src/main/jni/UVCCamera/UVCPreview.cpp
+@@ -559,6 +559,7 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
+     uvc_frame_t *frame = NULL;
+     uvc_frame_t *frame_yuv = NULL;
+     uvc_frame_t *frame_mjpeg = NULL;
++    unsigned decoded_frames = 0, decode_errors = 0;
+     int result = uvc_start_streaming(
+             mDeviceHandle, ctrl, uvc_preview_frame_callback, (void *) this, 0);
+ 
+@@ -579,7 +580,18 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
+                     frame = get_frame(
+                             frame_mjpeg->width * frame_mjpeg->height * PREVIEW_PIXEL_BYTES);
+ //                    c_start = clock();
+-                    result = uvc_mjpeg2rgbx_tj(frame_mjpeg, frame);   // MJPEG => yuyv
++                    result = frame ? uvc_mjpeg2rgbx_tj(frame_mjpeg, frame) : UVC_ERROR_NO_MEM;
++                    if (result == UVC_SUCCESS) {
++                        if (++decoded_frames == 1 || !(decoded_frames & 127u))
++                            LOGI("MJPEG decoded frames=%u errors=%u size=%ux%u bytes=%zu",
++                                 decoded_frames, decode_errors, frame_mjpeg->width,
++                                 frame_mjpeg->height, frame_mjpeg->data_bytes);
++                    } else {
++                        if (++decode_errors == 1 || !(decode_errors & 127u))
++                            LOGW("MJPEG decode failed frames=%u errors=%u result=%d size=%ux%u bytes=%zu",
++                                 decoded_frames, decode_errors, result, frame_mjpeg->width,
++                                 frame_mjpeg->height, frame_mjpeg->data_bytes);
++                    }
+ //                    c_end = clock();
+ //                    LOGI("uvc_mjpeg2yuyv time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
+                     if (LIKELY(!result)) {
+@@ -588,7 +600,7 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
+                             recycle_frame(frame);
+                         }
+                     } else {
+-                        recycle_frame(frame);
++                        if (frame) recycle_frame(frame);
+                     }
+                     recycle_frame(frame_mjpeg);
+                 }
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc_internal.h b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc_internal.h
+index af142e2..5401e93 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc_internal.h
++++ b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/include/libuvc/libuvc_internal.h
+@@ -333,6 +333,7 @@ struct uvc_stream_handle {
+     size_t meta_got_bytes, meta_hold_bytes;
+     /* Complete-payload MJPEG lane: no byte-pattern header guessing. */
+     uint8_t mjpeg_fid_valid, mjpeg_discard;
++    uint32_t mjpeg_payloads, mjpeg_frames, mjpeg_faults;
+ };
+ 
+ /** Handle on an open UVC device
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+index 2b902bb..8e18290 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
++++ b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+@@ -39,6 +39,12 @@
+ #include "libuvc/libuvc.h"
+ #include "libuvc/libuvc_internal.h"
+ #include "errno.h"
++#ifdef __ANDROID__
++#include <android/log.h>
++#define UVC_FRAME_EVENT(...) __android_log_print(ANDROID_LOG_INFO, "libuvc-mjpeg", __VA_ARGS__)
++#else
++#define UVC_FRAME_EVENT(...) ((void)0)
++#endif
+ 
+ #ifdef _MSC_VER
+ 
+@@ -904,7 +910,12 @@ static void _uvc_discard_standard_mjpeg(uvc_stream_handle_t *strmh) {
+ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+                                          uint8_t *payload, size_t payload_len) {
+     if (!payload || !payload_len || !strmh->outbuf) return;
++    if (++strmh->mjpeg_payloads == 1 || !(strmh->mjpeg_payloads & 8191u))
++        UVC_FRAME_EVENT("iso payloads=%u frames=%u faults=%u bytes=%zu cap=%u",
++            strmh->mjpeg_payloads, strmh->mjpeg_frames, strmh->mjpeg_faults,
++            strmh->got_bytes, strmh->cur_ctrl.dwMaxVideoFrameSize);
+     if (payload_len < 2 || payload[0] < 2 || payload[0] > payload_len) {
++        ++strmh->mjpeg_faults;
+         _uvc_discard_standard_mjpeg(strmh);
+         return;
+     }
+@@ -916,14 +927,25 @@ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+         strmh->fid = fid;
+         strmh->mjpeg_fid_valid = 1;
+     }
+-    if (strmh->mjpeg_discard) return;
++    /* EOF is an independent boundary from FID. Some cameras leave FID
++     * unchanged, yet provide an explicit EOF followed by a new JPEG SOI.
++     * Never resume from arbitrary bytes or a header-only payload. */
++    if (strmh->mjpeg_discard == 2 && payload_len > header_len) {
++        strmh->mjpeg_discard = 0;
++    }
++    if (strmh->mjpeg_discard) {
++        if (flags & UVC_STREAM_EOF) strmh->mjpeg_discard = 2;
++        return;
++    }
+     if (flags & UVC_STREAM_ERR) {
++        ++strmh->mjpeg_faults;
+         _uvc_discard_standard_mjpeg(strmh);
+         return;
+     }
+     size_t offset = 2;
+     if (flags & UVC_STREAM_PTS) {
+         if (offset + 4 > header_len) {
++            ++strmh->mjpeg_faults;
+             _uvc_discard_standard_mjpeg(strmh);
+             return;
+         }
+@@ -932,6 +954,7 @@ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+     }
+     if (flags & UVC_STREAM_SCR) {
+         if (offset + 6 > header_len) {
++            ++strmh->mjpeg_faults;
+             _uvc_discard_standard_mjpeg(strmh);
+             return;
+         }
+@@ -949,6 +972,7 @@ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+     const size_t bytes = payload_len - header_len;
+     const size_t cap = strmh->cur_ctrl.dwMaxVideoFrameSize;
+     if (!cap || strmh->got_bytes > cap || bytes > cap - strmh->got_bytes) {
++        ++strmh->mjpeg_faults;
+         _uvc_discard_standard_mjpeg(strmh);
+         return;
+     }
+@@ -960,6 +984,7 @@ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+      * prefix other than SOI; never resynchronize in arbitrary entropy. */
+     if ((strmh->got_bytes >= 1 && strmh->outbuf[0] != 0xff) ||
+         (strmh->got_bytes >= 2 && strmh->outbuf[1] != 0xd8)) {
++        ++strmh->mjpeg_faults;
+         _uvc_discard_standard_mjpeg(strmh);
+         return;
+     }
+@@ -971,9 +996,15 @@ static void _uvc_process_standard_mjpeg(uvc_stream_handle_t *strmh,
+         while (n && strmh->outbuf[n - 1] == 0) --n; /* bounded zero padding */
+         if (n >= 4 && strmh->outbuf[n - 2] == 0xff && strmh->outbuf[n - 1] == 0xd9) {
+             strmh->got_bytes = n;
++            if (++strmh->mjpeg_frames == 1 || !(strmh->mjpeg_frames & 127u))
++                UVC_FRAME_EVENT("assembled frames=%u payloads=%u faults=%u bytes=%zu fid=%u",
++                    strmh->mjpeg_frames, strmh->mjpeg_payloads, strmh->mjpeg_faults, n, fid);
+             _uvc_swap_buffers(strmh);
++        } else {
++            ++strmh->mjpeg_faults;
+         }
+-        _uvc_discard_standard_mjpeg(strmh); /* no second sample with same FID */
++        _uvc_discard_standard_mjpeg(strmh);
++        strmh->mjpeg_discard = 2; /* explicitly terminated sample; next SOI must be new */
+     }
+ }
+ 
+@@ -1010,50 +1041,50 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
+      * 0xdeadbeefdeadface(8), ??(16)
+      */
+ 
+-    if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
+-        strmh->got_bytes == 1 && strmh->outbuf[0] == 0xff) {
+-        if (payload[0] == 0xd8) {
+-            header_len = 0;
+-            data_len = payload_len;
+-        } else {
+-            strmh->got_bytes = 0; /* invalid marker continuation */
+-            return;
+-        }
+-    } else if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
+-        strmh->got_bytes >= 2 && strmh->outbuf[0] == 0xff && strmh->outbuf[1] == 0xd8) {
+-        /* Android split a single Sony bulk payload after its UVC header. */
+-        header_len = 0;
+-        data_len = payload_len;
+-    } else if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG) {
+-        /* Start only on an actual JPEG SOI. This discards a partial frame when
+-         * attaching mid-stream and avoids interpreting entropy bytes as UVC. */
+-        size_t soi = 0;
+-        size_t limit = payload_len < 64 ? payload_len : 64;
+-        while (soi + 1 < limit && !(payload[soi] == 0xff && payload[soi + 1] == 0xd8))
+-            soi++;
+-        if (soi + 1 >= limit) {
+-            /* A known header plus an isolated first SOI byte can split
+-             * across host reads. No arbitrary scan of a lone entropy byte. */
+-            if (payload_len >= 3 && payload[0] >= 2 &&
+-                payload[0] == payload_len - 1 &&
+-                (payload[1] & UVC_STREAM_EOH) && payload[payload_len - 1] == 0xff &&
+-                strmh->cur_ctrl.dwMaxVideoFrameSize >= 2) {
+-                strmh->outbuf[0] = 0xff;
+-                strmh->got_bytes = 1;
+-            }
+-            return;
+-        }
+-        header_len = soi;
+-        data_len = payload_len - header_len;
+-    } else if (!strmh->devh->is_isight &&
+-        (payload_len < 2 || payload[0] < 2 || payload[0] > payload_len ||
+-         !(payload[1] & UVC_STREAM_EOH))) {
+-        /* Sony bulk MJPEG payloads can span multiple usbfs reads. Only the
+-         * first read has a UVC header; continuation reads are image bytes. */
+-        header_len = 0;
+-        data_len = payload_len;
+-    } else if (strmh->devh->is_isight &&
+-        (payload_len < 14 || memcmp(isight_tag, payload + 2, sizeof(isight_tag))) &&
++    if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
++        strmh->got_bytes == 1 && strmh->outbuf[0] == 0xff) {
++        if (payload[0] == 0xd8) {
++            header_len = 0;
++            data_len = payload_len;
++        } else {
++            strmh->got_bytes = 0; /* invalid marker continuation */
++            return;
++        }
++    } else if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
++        strmh->got_bytes >= 2 && strmh->outbuf[0] == 0xff && strmh->outbuf[1] == 0xd8) {
++        /* Android split a single Sony bulk payload after its UVC header. */
++        header_len = 0;
++        data_len = payload_len;
++    } else if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG) {
++        /* Start only on an actual JPEG SOI. This discards a partial frame when
++         * attaching mid-stream and avoids interpreting entropy bytes as UVC. */
++        size_t soi = 0;
++        size_t limit = payload_len < 64 ? payload_len : 64;
++        while (soi + 1 < limit && !(payload[soi] == 0xff && payload[soi + 1] == 0xd8))
++            soi++;
++        if (soi + 1 >= limit) {
++            /* A known header plus an isolated first SOI byte can split
++             * across host reads. No arbitrary scan of a lone entropy byte. */
++            if (payload_len >= 3 && payload[0] >= 2 &&
++                payload[0] == payload_len - 1 &&
++                (payload[1] & UVC_STREAM_EOH) && payload[payload_len - 1] == 0xff &&
++                strmh->cur_ctrl.dwMaxVideoFrameSize >= 2) {
++                strmh->outbuf[0] = 0xff;
++                strmh->got_bytes = 1;
++            }
++            return;
++        }
++        header_len = soi;
++        data_len = payload_len - header_len;
++    } else if (!strmh->devh->is_isight &&
++        (payload_len < 2 || payload[0] < 2 || payload[0] > payload_len ||
++         !(payload[1] & UVC_STREAM_EOH))) {
++        /* Sony bulk MJPEG payloads can span multiple usbfs reads. Only the
++         * first read has a UVC header; continuation reads are image bytes. */
++        header_len = 0;
++        data_len = payload_len;
++    } else if (strmh->devh->is_isight &&
++        (payload_len < 14 || memcmp(isight_tag, payload + 2, sizeof(isight_tag))) &&
+         (payload_len < 15 || memcmp(isight_tag, payload + 3, sizeof(isight_tag)))) {
+         /* The payload transfer doesn't have any iSight magic, so it's all image data */
+         header_len = 0;
+@@ -1146,20 +1177,20 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
+         memcpy(strmh->outbuf + strmh->got_bytes, payload + header_len, data_len);
+         strmh->got_bytes += data_len;
+ 
+-        if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG && strmh->got_bytes >= 2) {
+-            size_t marker = strmh->got_bytes - data_len;
+-            if (marker > 0) marker--;
+-            for (; marker + 1 < strmh->got_bytes; marker++) {
+-                if (strmh->outbuf[marker] == 0xff && strmh->outbuf[marker + 1] == 0xd9) {
+-                    strmh->got_bytes = marker + 2;
+-                    _uvc_swap_buffers(strmh);
+-                    return;
+-                }
+-            }
+-        }
+-
+-        if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
+-            strmh->got_bytes == strmh->cur_ctrl.dwMaxVideoFrameSize) {
++        if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG && strmh->got_bytes >= 2) {
++            size_t marker = strmh->got_bytes - data_len;
++            if (marker > 0) marker--;
++            for (; marker + 1 < strmh->got_bytes; marker++) {
++                if (strmh->outbuf[marker] == 0xff && strmh->outbuf[marker + 1] == 0xd9) {
++                    strmh->got_bytes = marker + 2;
++                    _uvc_swap_buffers(strmh);
++                    return;
++                }
++            }
++        }
++
++        if (strmh->frame_format == UVC_FRAME_FORMAT_MJPEG &&
++            strmh->got_bytes == strmh->cur_ctrl.dwMaxVideoFrameSize) {
+             _uvc_discard_standard_mjpeg(strmh);
+             return;
+         }
+@@ -1180,8 +1211,8 @@ void _uvc_process_payload(uvc_stream_handle_t *strmh, uint8_t *payload, size_t p
+  *
+  * @param transfer Active transfer
+  */
+-void LIBUSB_CALL _uvc_stream_callback(struct libusb_transfer *transfer) {
+-    uvc_stream_handle_t *strmh = transfer->user_data;
++void LIBUSB_CALL _uvc_stream_callback(struct libusb_transfer *transfer) {
++    uvc_stream_handle_t *strmh = transfer->user_data;
+ 
+     int resubmit = 1;
+ 
+@@ -1491,6 +1522,7 @@ uvc_error_t uvc_stream_start(
+     strmh->seq = 1;
+     strmh->fid = 0;
+     strmh->mjpeg_fid_valid = strmh->mjpeg_discard = 0;
++    strmh->mjpeg_payloads = strmh->mjpeg_frames = strmh->mjpeg_faults = 0;
+     strmh->pts = 0;
+     strmh->last_scr = 0;
+ 
+@@ -1604,8 +1636,8 @@ uvc_error_t uvc_stream_start(
+ 
+             libusb_set_iso_packet_lengths(transfer, endpoint_bytes_per_packet);
+         }
+-    } else {
+-        for (transfer_id = 0; transfer_id < LIBUVC_NUM_TRANSFER_BUFS;
++    } else {
++        for (transfer_id = 0; transfer_id < LIBUVC_NUM_TRANSFER_BUFS;
+              ++transfer_id) {
+             transfer = libusb_alloc_transfer(0);
+             strmh->transfers[transfer_id] = transfer;
