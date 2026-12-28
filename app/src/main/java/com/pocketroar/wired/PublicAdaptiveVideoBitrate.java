@@ -20,6 +20,12 @@ final class PublicAdaptiveVideoBitrate {
     private long lastSample = -1, lastPoll = -1, lastRequest = -1;
     private long previousSent = -1, previousVideoDrops = -1, previousAudioDrops = -1;
     private long pressureSince = -1, cleanSince = -1;
+    // Each real report describes the preceding sender interval. Keep only
+    // the most recent 15 seconds of continuously low-queue, progressing,
+    // loss-free evidence. Cap wire contribution at target to avoid a burst
+    // hiding a long idle/low-motion interval.
+    private record WireInterval(long start,long end,long bps) {}
+    private final java.util.ArrayDeque<WireInterval> cleanWire = new java.util.ArrayDeque<>();
 
     PublicAdaptiveVideoBitrate(int ceiling) {
         if (ceiling < MIN_VIDEO_BPS || ceiling > StreamPolicy.bitrate(2))
@@ -30,7 +36,25 @@ final class PublicAdaptiveVideoBitrate {
     int target() { return target; }
     boolean unavailable() { return unavailable; }
 
-    private void resetEvidence() { pressureSince = cleanSince = -1; }
+    private void resetClean() { cleanSince=-1; cleanWire.clear(); }
+    private void resetEvidence() { pressureSince=-1; resetClean(); }
+    private void recordClean(long sampleAt,long wireBitrate,long budget) {
+        if(cleanSince<0){cleanSince=sampleAt;return;}
+        long start=cleanWire.isEmpty()?cleanSince:cleanWire.peekLast().end();
+        if(sampleAt<=start)return;
+        cleanWire.addLast(new WireInterval(start,sampleAt,Math.min(budget,wireBitrate)));
+        long floor=sampleAt-RECOVERY_MS;
+        while(!cleanWire.isEmpty() && cleanWire.peekFirst().end()<=floor)cleanWire.removeFirst();
+    }
+    private boolean nearBudgetWindow(long sampleAt,long budget) {
+        if(!elapsed(sampleAt,cleanSince,RECOVERY_MS))return false;
+        long floor=sampleAt-RECOVERY_MS, duration=0, weighted=0;
+        for(WireInterval interval:cleanWire) {
+            long ms=interval.end()-Math.max(floor,interval.start());
+            if(ms>0){duration+=ms;weighted+=ms*interval.bps();}
+        }
+        return duration==RECOVERY_MS && weighted >= (budget*8/10)*duration;
+    }
     private static boolean elapsed(long now, long since, long interval) {
         return since >= 0 && now >= since && now - since >= interval;
     }
@@ -69,16 +93,16 @@ final class PublicAdaptiveVideoBitrate {
         // 250 ms of requested wire budget, with a small low-rate floor.
         long high = Math.max(48_000L, wireBudget / 32);
         boolean bad = queuedBytes >= high || loss;
-        // Throughput alone never diagnoses congestion. Upward probing needs
-        // actual progressing video and near-budget output rather than an idle VBR scene.
-        boolean clean = !loss && queuedBytes < high / 4 && advanced &&
-            wireBitrate >= wireBudget * 8 / 10;
+        // Throughput alone never diagnoses congestion. A VBR sender's one-second
+        // output legitimately oscillates; require near-budget throughput across
+        // a full time-weighted clean window, not every individual sample.
+        boolean clean = !loss && queuedBytes < high / 4 && advanced;
         if (bad) {
-            cleanSince = -1;
+            resetClean();
             if (pressureSince < 0) pressureSince = sampleAt;
         } else if (clean) {
             pressureSince = -1;
-            if (cleanSince < 0) cleanSince = sampleAt;
+            if(target<ceiling)recordClean(sampleAt,wireBitrate,wireBudget);
         } else {
             resetEvidence();
         }
@@ -88,7 +112,7 @@ final class PublicAdaptiveVideoBitrate {
             long reduced = (target * 3L / 4 / RATE_STEP) * RATE_STEP;
             return pending = (int) Math.max(MIN_VIDEO_BPS, reduced);
         }
-        if (target < ceiling && elapsed(sampleAt, cleanSince, RECOVERY_MS) &&
+        if (target < ceiling && nearBudgetWindow(sampleAt,wireBudget) &&
             (lastRequest < 0 || elapsed(now, lastRequest, RECOVERY_MS))) {
             int increment = Math.min(300_000, Math.max(RATE_STEP, target / 10));
             return pending = Math.min(ceiling, target + increment);
