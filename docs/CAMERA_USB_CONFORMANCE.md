@@ -110,3 +110,20 @@ boundary evidence, UVC revision, exact codec negotiation, device-specific USB2
 fallback, PCM/mic routing, hot swap and USB-role/power reliability still
 require actual physical measurement. Do not declare full UVC conformance
 or activate a new camera route based on these tests alone.
+
+### Reconnect microphone routing (owner engineering candidate)
+
+The recovery encoder keeps its existing audio source and broadcast. When a
+real camera is ready it prefers the single available USB microphone; on lost
+video or missing USB input it requests the built-in microphone. Android audio
+device callbacks and the bounded recovery poll handle late USB-audio enumeration
+and retry a rejected preference without restarting the stream or unmuting an
+explicitly muted microphone. Multiple ambiguous USB inputs fall back to the
+phone unless the already selected USB input remains present. An accepted
+preference is not proof that Android routed the samples to that device.
+
+Physical qualification: on the Moto, privately broadcast with the camera mic
+selected, power off the camera, verify continued audio on the phone, then turn
+the same camera back on and verify the USB microphone actually records again
+(not merely that the UI shows a preferred input). Confirm stream continuity,
+A/V sync, mute persistence and Stop; record any Android route errors.
