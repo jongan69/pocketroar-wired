@@ -101,6 +101,9 @@ final class PhoneCameraSource extends CameraInputSource {
             return camera.init(inputSize.width(), inputSize.height(), inputFps, rotation);
         } catch (Exception ignored) { return false; }
     }
+    String currentCameraIdForRelease() {
+        try { return camera.getCurrentCameraId(); } catch(RuntimeException ignored) { return null; }
+    }
     int captureWidth() { if (inputSize == null) throw new IllegalStateException("No negotiated input"); return inputSize.width(); }
     int captureHeight() { if (inputSize == null) throw new IllegalStateException("No negotiated input"); return inputSize.height(); }
     float[] compositorMesh(int width,int height) {

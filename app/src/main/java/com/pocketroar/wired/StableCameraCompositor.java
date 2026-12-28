@@ -139,14 +139,14 @@ final class StableCameraCompositor extends VideoSource {
         if (current == null) throw new IllegalStateException("Bridge is not running");
         if (expected == null || timeoutMs < 1000 || timeoutMs > 30_000)
             throw new IllegalArgumentException("Select one UVC attachment and bound prewarm to 1–30 seconds");
-        if (candidatePending || presented != Phase.SLATE) return false;
+        if (candidatePending || current.phoneReleasePending || presented != Phase.SLATE) return false;
         // Reserve before posting; queue delay is part of the attempt deadline.
         candidatePending = true;
         long deadline = SystemClock.elapsedRealtime() + timeoutMs;
         Context app = c.getApplicationContext();
         boolean queued = current.handler.post(() -> {
             if (worker != current) return;
-            if (error != null || current.phase != Phase.SLATE || current.replacementTexture != null
+            if (error != null || current.phoneReleasePending || current.phase != Phase.SLATE || current.replacementTexture != null
                     || SystemClock.elapsedRealtime() >= deadline) {
                 candidatePending = false;
                 current.notifyRetired(expected, false);
@@ -167,13 +167,13 @@ final class StableCameraCompositor extends VideoSource {
                 || attemptToken <= 0 || timeoutMs < 1000 || timeoutMs > 30_000
                 || c.checkSelfPermission(android.Manifest.permission.CAMERA)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
-        if (candidatePending || presented != Phase.SLATE) return false;
+        if (candidatePending || current.phoneReleasePending || presented != Phase.SLATE) return false;
         candidatePending = true;
         long deadline = SystemClock.elapsedRealtime() + timeoutMs;
         Context app = c.getApplicationContext();
         boolean queued = current.handler.post(() -> {
             if (worker != current) return;
-            if (error != null || current.phase != Phase.SLATE || current.replacementTexture != null
+            if (error != null || current.phoneReleasePending || current.phase != Phase.SLATE || current.replacementTexture != null
                     || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline) {
                 candidatePending = false;
                 current.notifyPhoneRetired(attemptToken);
@@ -302,6 +302,12 @@ final class StableCameraCompositor extends VideoSource {
         int slateProgram, slateTexture;
         CameraRecovery.Identity stagedIdentity;
         volatile long stagedPhoneToken;
+        volatile boolean phoneReleasePending;
+        boolean phoneStartInvoked;
+        android.hardware.camera2.CameraManager phoneManager;
+        android.hardware.camera2.CameraManager.AvailabilityCallback phoneAvailability;
+        PhoneCameraReleaseWitness phoneReleaseWitness;
+        long releasedPhoneToken;
         FloatBuffer phoneVertices;
         int program, externalTexture, pos, uv, matrix;
         boolean pendingInput, inputOutstanding, inputReady;
@@ -430,6 +436,21 @@ final class StableCameraCompositor extends VideoSource {
                 if (worker != this || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
                     throw new IllegalStateException("Phone candidate opening expired");
                 replacementTexture.setDefaultBufferSize(camera.captureWidth(),camera.captureHeight());
+                phoneManager=app.getSystemService(android.hardware.camera2.CameraManager.class);
+                if(phoneManager==null)throw new IllegalStateException("Camera availability unavailable");
+                PhoneCameraReleaseWitness witness=new PhoneCameraReleaseWitness();
+                phoneReleaseWitness=witness;
+                phoneAvailability=new android.hardware.camera2.CameraManager.AvailabilityCallback() {
+                    @Override public void onCameraUnavailable(String id){if(phoneReleaseWitness==witness)witness.unavailable(id);}
+                    @Override public void onCameraAvailable(String id){
+                        if(worker==Worker.this && phoneReleaseWitness==witness && witness.available(id) && phoneReleasePending){
+                            long token=releasedPhoneToken;clearPhoneReleaseObserver();phoneReleasePending=false;
+                            notifyPhoneRetired(token);
+                        }
+                    }
+                };
+                phoneManager.registerAvailabilityCallback(phoneAvailability,handler);
+                phoneStartInvoked=true;
                 camera.start(replacementTexture);
             } catch(RuntimeException e) { retireCandidate("Phone candidate setup failed; slate retained"); }
         }
@@ -460,6 +481,7 @@ final class StableCameraCompositor extends VideoSource {
         void retireCandidate(String reason, boolean permissionDenied) {
             CameraRecovery.Identity retiredAttachment = stagedIdentity;
             long retiredPhone = stagedPhoneToken;
+            if(retiredPhone!=0 && phoneStartInvoked) phoneReleasePending=true;
             ++candidateEpoch;
             candidatePending = false;
             candidateApproved = false;
@@ -475,6 +497,12 @@ final class StableCameraCompositor extends VideoSource {
             candidateResult = reason;
             CameraInputSource candidate = cameraCandidate;
             cameraCandidate = null;
+            boolean waitForPhoneClose=retiredPhone!=0 && phoneStartInvoked && candidate instanceof PhoneCameraSource;
+            if(waitForPhoneClose) {
+                phoneReleasePending=true;releasedPhoneToken=retiredPhone;
+                phoneReleaseWitness.closeRequested(((PhoneCameraSource)candidate).currentCameraIdForRelease());
+            }
+            phoneStartInvoked=false;
             if (candidate != null) candidate.release();
             // Each attempt owns a fresh GL name and BufferQueue. Never reconnect the
             // next helper to a surface whose old async producer is being released.
@@ -487,8 +515,10 @@ final class StableCameraCompositor extends VideoSource {
                 GLES20.glDeleteTextures(1, new int[]{externalTexture}, 0);
                 externalTexture = 0;
             }
-            if (retiredPhone != 0) notifyPhoneRetired(retiredPhone);
-            else notifyRetired(retiredAttachment, permissionDenied);
+            if (retiredPhone != 0) {
+                if(!waitForPhoneClose){clearPhoneReleaseObserver();phoneReleasePending=false;notifyPhoneRetired(retiredPhone);}
+                else candidateResult="Waiting for exact rear camera release";
+            } else notifyRetired(retiredAttachment, permissionDenied);
         }
 
         void notifyRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
@@ -496,6 +526,13 @@ final class StableCameraCompositor extends VideoSource {
                 long epoch = candidateEpoch;
                 callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(attachment, permissionDenied); });
             }
+        }
+
+        void clearPhoneReleaseObserver() {
+            if(phoneManager!=null && phoneAvailability!=null) {
+                try { phoneManager.unregisterAvailabilityCallback(phoneAvailability); } catch(RuntimeException ignored){}
+            }
+            phoneManager=null;phoneAvailability=null;phoneReleaseWitness=null;releasedPhoneToken=0;
         }
 
         void notifyPhoneRetired(long token) {
@@ -730,6 +767,7 @@ final class StableCameraCompositor extends VideoSource {
         void cleanup() {
             try {
                 if (readiness != null || cameraCandidate != null) retireCandidate("Replacement candidate stopped");
+                clearPhoneReleaseObserver();phoneReleasePending=false;
                 if (replacementTexture != null) replacementTexture.setOnFrameAvailableListener(null);
                 if (display != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);

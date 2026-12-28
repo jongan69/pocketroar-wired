@@ -370,15 +370,16 @@ public final class MainActivity extends Activity {
         options.addView(keepCameraRecovery);
         if (labAvailable) addSpaced(options,studio.text("Supported engineering USB sessions retain the current broadcast on a reconnecting slate. Stop ends the session immediately.",12,SECONDARY),5);
         phoneFallback = new CheckBox(this);
-        phoneFallback.setText("Phone-camera fallback (private test beta)");
+        phoneFallback.setText(BuildConfig.WIRED_OWNER_PHONE_FALLBACK ? "Rear phone-camera fallback (experimental owner beta)" : "Phone-camera fallback (private test beta)");
         phoneFallback.setTextSize(13);
         phoneFallback.setTextColor(TEXT);
         phoneFallback.setMinimumHeight(dp(48));
         phoneFallback.setChecked(false);
         phoneFallback.setEnabled(false);
+        phoneFallback.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         phoneFallback.setOnCheckedChangeListener((v, checked) -> { if (!sessionView.active()) controls(); });
         options.addView(phoneFallback);
-        addSpaced(options,studio.text("Off by default, only in Private Wi-Fi lab. When selected, the phone rear camera may send video after USB loss while the same foreground broadcast is active, even with Studio hidden. Stop ends it immediately.",12,SECONDARY),5);
+        if(labAvailable)addSpaced(options,studio.text((BuildConfig.WIRED_OWNER_PHONE_FALLBACK ? "Experimental owner debug only. Off by default; verify privately first. " : "Off by default, only in Private Wi-Fi lab. ") + "When selected, the phone rear camera may send video after USB loss while the same foreground broadcast is active, even with Studio hidden. Stop ends it immediately.",12,SECONDARY),5);
         recoveryMicButton = button("Mute microphone");
         recoveryMicButton.setVisibility(View.INVISIBLE);
         recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
@@ -810,7 +811,7 @@ public final class MainActivity extends Activity {
         boolean wiredRecovery = labAvailable && sourceChoice() == StreamSourceChoice.USB && !pattern.isChecked();
         keepCameraRecovery.setEnabled(idle && wiredRecovery);
         keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
-        boolean phoneBeta = idle && wiredRecovery && mode()==StreamPolicy.Mode.LAB && PhoneFallbackBetaPolicy.canOffer(labAvailable,mode(),sourceChoice(),pattern.isChecked(),keepCameraRecovery.isChecked(),
+        boolean phoneBeta = idle && wiredRecovery && PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode()) && PhoneFallbackBetaPolicy.canOffer(labAvailable,BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode(),sourceChoice(),pattern.isChecked(),keepCameraRecovery.isChecked(),
             PhoneCameraSource.available(this,StreamSourceChoice.PHONE_BACK),android.os.Build.VERSION.SDK_INT);
         if(phoneFallback!=null){phoneFallback.setEnabled(idle && !pendingStart && phoneBeta);
             if(idle && !phoneBeta && phoneFallback.isChecked()) phoneFallback.setChecked(false);}
@@ -873,7 +874,7 @@ public final class MainActivity extends Activity {
         final boolean recover=selectedSource==StreamSourceChoice.USB && CameraRecovery.canArm(labAvailable,synthetic,keepCameraRecovery.isChecked());
         Bitmap graphic=overlayMode==0?null:overlayMode==1?brandMark():chosenImage.copy(Bitmap.Config.ARGB_8888,false);
         streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,
-            recover && labAvailable && mode()==StreamPolicy.Mode.LAB && phoneFallback.isChecked(),output,
+            recover && labAvailable && PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode()) && phoneFallback.isChecked(),output,
             StreamPolicy.bitrate(quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
 
@@ -898,19 +899,24 @@ public final class MainActivity extends Activity {
         try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
         final int g = sessionView.generation();
+        final boolean phoneConsentRequested=streamService.session().phoneFallbackRequested();
+        if(phoneConsentRequested && !PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,m)){
+            put("Phone fallback is restricted to the selected private test. Stop and reconnect before changing destination.");return;
+        }
         if (m == StreamPolicy.Mode.LAB) {
-            if (!streamService.session().phoneFallbackRequested()) { launch(g,path); return; }
+            if (!phoneConsentRequested) { launch(g,path,false); return; }
             new AlertDialog.Builder(this).setTitle("Enable rear phone camera in this private test?")
                 .setMessage("If the wired camera disconnects during this broadcast, the rear phone camera may automatically send video, including while Studio is in the background. The persistent notification identifies this permission. Stop ends all camera use. No permission prompt opens in the background.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start private test",(d,w) -> {
                     if(g==sessionView.generation() && mode()==StreamPolicy.Mode.LAB && activityResumed
-                        && selectedServer.equals(server.getText().toString()) && selectedKey.equals(key.getText().toString())) launch(g,path);
+                        && selectedServer.equals(server.getText().toString()) && selectedKey.equals(key.getText().toString())) launch(g,path,true);
                 }).show(); return;
         }
         new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
             .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends video and microphone audio to your channel; TikTok may make it public immediately. Destination support for the selected output is not independently verified." : getString(R.string.broadcast_privacy_confirmation))
                 + "\n\nOutput: " + displayedOutput().resolutionLabel() + ". Stop before changing orientation."
-                + (!sessionView.recover() ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route."))
+                + (!sessionView.recover() ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route.")
+                + (!phoneConsentRequested ? "" : "\n\nEXPERIMENTAL OWNER PHONE CAMERA: If the USB camera disconnects, the rear phone camera may automatically send your surroundings to this destination, including while Studio is hidden or the screen is locked. Orientation and camera switching are not yet physically qualified. Verify in the private receiver first. The persistent notification identifies fallback; Stop ends all camera use. Continue only if you consent to this rear-camera broadcast."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
                 if (g != sessionView.generation() || sessionView.state() != StreamSession.State.READY || mode() != m
@@ -918,12 +924,12 @@ public final class MainActivity extends Activity {
                     || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
                 vault.save(m,selectedServer,selectedKey,labAvailable);
-                launch(g,path);
+                launch(g,path,phoneConsentRequested);
             }).show();
     }
-    private void launch(int g,String path) {
+    private void launch(int g,String path,boolean phoneFallbackConfirmed) {
         if(streamService==null || !activityResumed) { put("Return to the visible Studio before starting."); return; }
-        streamService.launchVisible(g,path,mode(),adaptive.isChecked(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked());
+        streamService.launchVisible(g,path,mode(),adaptive.isChecked(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked(),phoneFallbackConfirmed);
     }
 
     private int reliefTarget() { return sessionView.reliefTarget(); }

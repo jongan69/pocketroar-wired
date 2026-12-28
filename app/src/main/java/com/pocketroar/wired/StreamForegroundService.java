@@ -56,12 +56,16 @@ public final class StreamForegroundService extends Service {
     /** Called only by the bound visible Activity after explicit user confirmation.
      * Android enforces background/while-in-use eligibility. No Intent carries credentials.
      */
-    void launchVisible(int generation,String endpoint,StreamPolicy.Mode mode,boolean normalAdaptive,boolean labAdaptive){
+    void launchVisible(int generation,String endpoint,StreamPolicy.Mode mode,boolean normalAdaptive,boolean labAdaptive,boolean phoneFallbackConfirmed){
         if(foreground || !session.canLaunch(generation))return;
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){session.reset("Enable the persistent broadcast notification before starting.");return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED || checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){session.reset("Camera and microphone permissions are required before starting.");return;}
         int types=0;
-        fallbackTypeRequested=PhoneFallbackBetaPolicy.canPromote(session.phoneFallbackRequested(),mode,Build.VERSION.SDK_INT);
+        fallbackTypeRequested=PhoneFallbackBetaPolicy.canPromote(BuildConfig.DEBUG && BuildConfig.WIRED_DEBUG_MODE,
+            BuildConfig.WIRED_OWNER_PHONE_FALLBACK,session.phoneFallbackRequested(),phoneFallbackConfirmed,mode,Build.VERSION.SDK_INT);
+        if(session.phoneFallbackRequested() && !fallbackTypeRequested){
+            session.reset("Phone fallback was not authorized for this destination. Connect again without it.");return;
+        }
         if(fallbackTypeRequested && !session.visibleForLaunch()){session.reset("Return to Studio to authorize phone-camera fallback.");return;}
         if(Build.VERSION.SDK_INT>=29){
             if(Build.VERSION.SDK_INT>=30) types|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
@@ -102,7 +106,7 @@ public final class StreamForegroundService extends Service {
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,StreamForegroundService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_wired).setContentTitle("PocketRoar Wired")
             .setContentText(session.phoneFallbackPresented()?"Rear phone camera fallback active • tap to open Studio":
-                fallbackTypeRequested?"Private broadcast • rear camera fallback enabled":
+                fallbackTypeRequested?"Broadcast • experimental rear camera fallback enabled":
                 state==StreamSession.State.PUBLISHING?"Broadcast active • tap to open Studio":"Connecting broadcast…")
             .setCategory(Notification.CATEGORY_SERVICE).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(resume)
             .addAction(new Notification.Action.Builder(null,"Stop broadcast",stop).build()).build();

@@ -106,3 +106,27 @@ Physical acceptance (owner-approved private Wi-Fi receiver only):
    or terminal OS stop rather than new permission request.
 6. Only after actual Camera2 teardown/receiver trace and physical sensor
    orientation are proven may public destination enablement be reviewed.
+
+## Owner-debug opt-in candidate on safe foreground baseline
+
+A separate owner-only compile flag `-PwiredOwnerPhoneFallback=true` permits the
+same explicit experimental opt-in on real USB public-destination sessions in
+debug engineering builds. It is false by default and hard-coded false in the
+release variant. Ordinary engineering builds keep the private receiver-only
+lane. The setting resets OFF each session, requires a real USB recovery source,
+and the actual launch carries a separate affirmative confirmation tied to the
+current generation/destination. Public consent explicitly explains that the
+rear phone camera could broadcast surroundings while Studio is hidden. No
+other behavior changes; the safe baseline leaves unqualified normal ABR off.
+
+For the owner build the private receiver protocol above is still a prerequisite
+before actual use. The pinned RootEncoder 2.8.2 bytecode's Camera2 close path
+calls CameraCaptureSession.close and CameraDevice.close, then clears running
+and device fields, but does not await an onClosed callback. The held candidate
+therefore also fences new staging until conservative Android CameraManager
+availability evidence for the exact relinquished camera ID: an unavailable
+observation followed by that same ID's available callback after close request.
+No inferred timeout or SDK running flag grants release; missing/ambiguous
+evidence keeps slate until the original bounded recovery ends. This is not
+physical HAL verification; actual Action6→phone→USB receiver and orientation
+testing is still required. The owner flag is not suitable for public release.

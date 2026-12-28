@@ -19,6 +19,9 @@ if (!(debugFlag in ['true','false'])) throw new GradleException('wiredDebugMode 
 // and ordinary debug continue using the original reviewed four-ABI AAR.
 def ownerUvc15 = providers.gradleProperty('wiredOwnerUvc15').orElse('false').get()
 if (!(ownerUvc15 in ['true','false'])) throw new GradleException('wiredOwnerUvc15 must be true or false')
+def ownerPhoneFallback = providers.gradleProperty('wiredOwnerPhoneFallback').orElse('false').get()
+if (!(ownerPhoneFallback in ['true','false'])) throw new GradleException('wiredOwnerPhoneFallback must be true or false')
+if (ownerPhoneFallback == 'true' && debugFlag != 'true') throw new GradleException('Owner phone fallback requires engineering debug mode')
 if (ownerUvc15 == 'true' && debugFlag != 'true') throw new GradleException('UVC1.5 candidate requires explicit engineering debug mode')
 def sonyUvc = file('libs/UVCAndroid-sony-bulk-patched.aar')
 def ownerNative = file('libs/UVCAndroid-uvc15-owner-arm.aar')
@@ -38,6 +41,7 @@ android {
     versionName '0.1.0-internal'
     testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     buildConfigField 'boolean', 'WIRED_DEBUG_MODE', 'false'
+    buildConfigField 'boolean', 'WIRED_OWNER_PHONE_FALLBACK', 'false'
     buildConfigField 'String', 'WIRED_LAB_SERVER', '""'
     buildConfigField 'String', 'WIRED_LAB_KEY', '""'
   }
@@ -74,6 +78,7 @@ android {
     release {
       debuggable false
       buildConfigField 'boolean','WIRED_DEBUG_MODE','false'
+      buildConfigField 'boolean','WIRED_OWNER_PHONE_FALLBACK','false'
       buildConfigField 'String','WIRED_LAB_SERVER','""'
       buildConfigField 'String','WIRED_LAB_KEY','""'
     }
@@ -82,6 +87,7 @@ android {
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
       }
       buildConfigField 'boolean','WIRED_DEBUG_MODE',debugFlag
+      buildConfigField 'boolean','WIRED_OWNER_PHONE_FALLBACK',ownerPhoneFallback
       buildConfigField 'String','WIRED_LAB_SERVER',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labServer : '')
       buildConfigField 'String','WIRED_LAB_KEY',groovy.json.JsonOutput.toJson(debugFlag == 'true' ? labKey : '')
     }
