@@ -52,6 +52,27 @@ public final class RecoveryMicrophoneRouteTest {
         assertNull(r.next(List.of(PHONE),DJI,30,false)); // old port disappears
         assertEquals(USB,r.next(List.of(PHONE,USB),DJI,40,false)); // same ID may now be reused
     }
+    @Test public void exactRemovalCallbackAllowsRapidSameIntegerIdReuseAcrossCameras() {
+        var r = new RecoveryMicrophoneRoute();
+        var first=r.next(List.of(PHONE,USB),SONY,1,false);r.applied(first,true,1);
+        r.removedUsbInput(USB.id()); // old Android port removed before the next poll
+        assertNull(r.accepted());
+        // A fresh camera's port already reused the ID before we saw an absent poll.
+        var fallback=r.next(List.of(PHONE,USB),(RecoveryMicrophoneRoute.CameraAttachment)null,2,false);
+        assertEquals(PHONE,fallback);r.applied(fallback,true,2);
+        assertEquals(USB,r.next(List.of(PHONE,USB),DJI,3,false));r.applied(USB,true,3);
+        // A callback from earlier Sony epoch does not certify the next swap.
+        var third=new RecoveryMicrophoneRoute.CameraAttachment("third/007",true,true);
+        assertEquals(PHONE,r.next(List.of(PHONE,USB),third,4,false));
+    }
+    @Test public void unrelatedRemovedIdDoesNotUnblockRetiredUsb() {
+        var r = new RecoveryMicrophoneRoute();
+        var first=r.next(List.of(PHONE,USB),SONY,1,false);r.applied(first,true,1);
+        var fallback=r.next(List.of(PHONE,USB),(RecoveryMicrophoneRoute.CameraAttachment)null,2,false);
+        r.applied(fallback,true,2);
+        r.removedUsbInput(RECONNECTED.id());
+        assertNull(r.next(List.of(PHONE,USB),DJI,3,false));
+    }
     @Test public void oldUsbDisappearsAndFreshPortCanAppearBeforeVideo() {
         var r = new RecoveryMicrophoneRoute();
         var first=r.next(List.of(PHONE,USB),SONY,1,false);r.applied(first,true,1);

@@ -29,6 +29,7 @@ final class RecoveryMicrophoneRoute {
     private String lastCameraKey;
     private Set<Integer> previousUsb = new HashSet<>();
     private final Set<Integer> retiredUsb = new HashSet<>();
+    private final Set<Integer> removedSinceSnapshot = new HashSet<>();
     private long nextRetry;
 
     Input accepted() { return accepted; }
@@ -42,6 +43,20 @@ final class RecoveryMicrophoneRoute {
         Set<Integer> ids = new HashSet<>();
         for (Input input : inputs) if (input.kind == Kind.USB) ids.add(input.id);
         return ids;
+    }
+
+    /** Only an exact USB AUDIO removal callback from the current session,
+     * not a change of video identity, witnesses that this Android port ended.
+     * The same integer ID may already be reused before the next query. */
+    void removedUsbInput(int id) {
+        removedSinceSnapshot.add(id);
+        retiredUsb.remove(id);
+        previousUsb.remove(id);
+        if (accepted != null && accepted.kind == Kind.USB && accepted.id == id) accepted = null;
+        if (attempted != null && attempted.kind == Kind.USB && attempted.id == id) {
+            attempted = null;
+            nextRetry = 0;
+        }
     }
 
     private void observeAttachment(List<Input> inputs, CameraAttachment camera) {
@@ -58,10 +73,12 @@ final class RecoveryMicrophoneRoute {
             // camera. Wait for removal or a fresh, uniquely attributable port.
             if (key == null) retired.addAll(currentUsb);
             retired.retainAll(currentUsb);
+            retired.removeAll(removedSinceSnapshot); // exact callback survives rapid ID reuse
             retiredUsb.addAll(retired);
             attempted = null;
             nextRetry = 0;
         }
+        removedSinceSnapshot.clear();
         lastCameraKey = key;
         previousUsb = currentUsb;
     }
