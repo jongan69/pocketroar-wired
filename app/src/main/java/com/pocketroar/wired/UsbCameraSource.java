@@ -110,7 +110,8 @@ final class UsbCameraSource extends CameraInputSource {
             if (f.getInterfaceClass() != UsbConstants.USB_CLASS_AUDIO || f.getInterfaceSubclass() != 2) continue;
             for (int j = 0; j < f.getEndpointCount(); j++) {
                 UsbEndpoint e = f.getEndpoint(j);
-                if (e.getDirection() == UsbConstants.USB_DIR_IN && e.getType() == UsbConstants.USB_ENDPOINT_XFER_ISOC) return true;
+                if (e.getDirection() == UsbConstants.USB_DIR_IN && e.getType() == UsbConstants.USB_ENDPOINT_XFER_ISOC
+                    && (e.getAttributes() & 0x30) == 0) return true; // data, not explicit/implicit feedback
             }
         }
         return false;

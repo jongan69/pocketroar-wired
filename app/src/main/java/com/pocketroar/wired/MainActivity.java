@@ -744,7 +744,13 @@ public final class MainActivity extends Activity {
                 && cameraBridge != null && cameraBridge.cameraAvailable();
             long now = android.os.SystemClock.elapsedRealtime();
             RecoveryMicrophoneRoute.Input before = route.accepted();
-            RecoveryMicrophoneRoute.Input target = route.next(inputs, cameraPresent, now, force);
+            CameraRecovery.Identity current = cameraPresent ? cameraRecovery.presentedIdentity() : null;
+            UsbCaptureTopology.Presented topology = UsbCameraSource.cameraMicrophoneTopology(this, current);
+            RecoveryMicrophoneRoute.CameraAttachment attachment = current == null ? null
+                : new RecoveryMicrophoneRoute.CameraAttachment(current.toString(),
+                    topology != null && topology.hasCaptureInterface(),
+                    topology != null && topology.uniqueCaptureAttachment());
+            RecoveryMicrophoneRoute.Input target = route.next(inputs, attachment, now, force);
             if (target == null) return;
             boolean accepted = applyRecoveryMicrophone(target, actual);
             route.applied(target, accepted, now);
