@@ -101,6 +101,11 @@ final class PhoneCameraSource extends CameraInputSource {
             return camera.init(inputSize.width(), inputSize.height(), inputFps, rotation);
         } catch (Exception ignored) { return false; }
     }
+    int captureWidth() { if (inputSize == null) throw new IllegalStateException("No negotiated input"); return inputSize.width(); }
+    int captureHeight() { if (inputSize == null) throw new IllegalStateException("No negotiated input"); return inputSize.height(); }
+    float[] compositorMesh(int width,int height) {
+        return PhoneCompositorGeometry.mesh(captureWidth(),captureHeight(),PhoneOutputRotation.rotation(sensorToPortrait,output),width,height);
+    }
     @Override public OrientationConfig getOrientationConfig() {
         int fixed = PhoneOutputRotation.rotation(sensorToPortrait, output);
         // Explicit orientation and portrait flag; NONE + non-null fields disables SDK sensor-driven in-session rotation.

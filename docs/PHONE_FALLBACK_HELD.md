@@ -36,3 +36,35 @@ A first implementation should use a bounded sequential switch:
 Do not enable a public control merely because a policy test passed. The actual
 camera adapter, dedicated typed compositor callbacks, orientation transform,
 foreground type promotion, teardown ack and receiver test are prerequisites.
+
+## Compositor adapter (separate held source)
+
+`StableCameraCompositor.warmPhone(context, token, timeout, permit)` uses the
+existing single candidate queue; it rechecks the current owner-visible service
+permit before posting, at worker execution, and immediately before camera
+start. `PhoneFallbackOpenPermit` carries immutable consent plus current
+visibility and actual successful foreground CAMERA type; its close is terminal.
+This permit is not an Android permission grant. The direct PhoneCameraSource
+checks real CAMERA permission and facing/sensor readiness. New typed
+`phonePresented(token)`, `phoneRetired(token)`, `phoneAvailable(token)`,
+and token-fenced `retirePhone(token)` distinguish phone from USB callbacks.
+The USB-only cameraAvailable predicate cannot adopt a phone as USB.
+Phone UV mapping uses negotiated actual sensor input dimensions, output-relative
+quarter-turn and crop in rotated coordinates, followed by actual SurfaceTexture
+producer transform in the existing shader. Unit fixtures exercise synthetic
+quarter-turn corner vectors and aspect; they do not prove physical sensor
+orientation or that a camera-specific producer transform does not already
+include another rotation.
+
+Owner integration remains held. At successful initial visible USB publishing
+start, only if pre-live explicit fallback consent and recovery enabled, add
+CAMERA to CONNECTED_DEVICE + MICROPHONE type in startForeground. Publish
+permit.cameraForegroundType(true) only after Android actual success. Close on
+service reset or type loss; publish visibility changes. Never try to promote
+while backgrounded. Keep coordinator original CameraRecovery absolute deadline.
+Phone-only typed callbacks must not call cameraRecovery.presented or trigger
+USB microphone preference. On phone→USB transition wait phoneRetired before
+new warmUsb and verify current exact attachment. After explicit hardware
+orientation/receiver qualification, integrate the optional UI switch with
+visible permission/consent explanation; default OFF. Existing main and normal
+service path remain unchanged.

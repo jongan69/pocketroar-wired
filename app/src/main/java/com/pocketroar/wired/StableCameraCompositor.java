@@ -42,6 +42,8 @@ final class StableCameraCompositor extends VideoSource {
         void cameraPresented(CameraRecovery.Identity identity);
         void slatePresented();
         void failure(String status);
+        default void phonePresented(long attemptToken) {}
+        default void phoneRetired(long attemptToken) {}
         default void candidateRetired() {}
         default void candidateRetired(CameraRecovery.Identity attachment, boolean permissionDenied) { candidateRetired(); }
     }
@@ -156,11 +158,56 @@ final class StableCameraCompositor extends VideoSource {
         return queued;
     }
 
+    /** Held adapter: requires explicit current visible-session capability; no call site
+     * in the public session. Does not grant Android permission or promote FGS types. */
+    synchronized boolean warmPhone(Context c, long attemptToken, long timeoutMs,
+            PhoneFallbackOpenPermit currentOpenPermit) {
+        Worker current = worker;
+        if (current == null || fixtureMode || currentOpenPermit == null || !currentOpenPermit.getAsBoolean()
+                || attemptToken <= 0 || timeoutMs < 1000 || timeoutMs > 30_000
+                || c.checkSelfPermission(android.Manifest.permission.CAMERA)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        if (candidatePending || presented != Phase.SLATE) return false;
+        candidatePending = true;
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        Context app = c.getApplicationContext();
+        boolean queued = current.handler.post(() -> {
+            if (worker != current) return;
+            if (error != null || current.phase != Phase.SLATE || current.replacementTexture != null
+                    || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline) {
+                candidatePending = false;
+                current.notifyPhoneRetired(attemptToken);
+                return;
+            }
+            current.beginPhone(app, attemptToken, deadline,currentOpenPermit);
+        });
+        if (!queued) candidatePending = false;
+        return queued;
+    }
+
     boolean cameraAvailable() {
         Worker current = worker;
         CameraInputSource camera = current == null ? null : current.cameraCandidate;
         return current != null && worker == current && presented == Phase.REPLACEMENT
-            && !candidatePending && current.usbApproved && camera != null && camera.readyNow();
+            && !candidatePending && current.candidateApproved && camera instanceof UsbCameraSource && camera.readyNow();
+    }
+
+    /** Fence owner-directed phone retirement against a newer attachment. */
+    boolean retirePhone(long attemptToken) {
+        Worker current=worker;
+        if (current == null || attemptToken <= 0) return false;
+        return current.handler.post(() -> {
+            if (worker == current && current.stagedPhoneToken == attemptToken)
+                current.retireCandidate("Phone fallback retired; reconnecting slate");
+        });
+    }
+
+    boolean phoneAvailable(long attemptToken) {
+        Worker current = worker;
+        CameraInputSource camera = current == null ? null : current.cameraCandidate;
+        return current != null && worker == current && presented == Phase.REPLACEMENT
+            && !candidatePending && current.candidateApproved && current.stagedPhoneToken == attemptToken
+            && camera instanceof PhoneCameraSource && camera.readyNow();
     }
 
     void delayReplacement(long delayMs) {
@@ -245,7 +292,7 @@ final class StableCameraCompositor extends VideoSource {
         SurfaceTexture replacementTexture;
         Surface replacementSurface;
         volatile CameraInputSource cameraCandidate;
-        volatile boolean usbApproved;
+        volatile boolean candidateApproved;
         long nextIdentityCheckMs;
         volatile long candidateEpoch;
         volatile long presentationEpoch;
@@ -254,6 +301,8 @@ final class StableCameraCompositor extends VideoSource {
         Phase phase = fixtureMode ? Phase.ORIGINAL : Phase.SLATE;
         int slateProgram, slateTexture;
         CameraRecovery.Identity stagedIdentity;
+        volatile long stagedPhoneToken;
+        FloatBuffer phoneVertices;
         int program, externalTexture, pos, uv, matrix;
         boolean pendingInput, inputOutstanding, inputReady;
         long startUptime, tickOrdinal, inputTimeNs, clockNs;
@@ -333,7 +382,7 @@ final class StableCameraCompositor extends VideoSource {
                         // The current USB lifecycle has proven an actual frame. Independently
                         // require a latched drawable input and successful output swap before cutover.
                         if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate != null)
-                            usbApproved = true;
+                            candidateApproved = true;
                     }
                     @Override public void lost(String status) {
                         // Retire this input queue before the supervisor starts its next attempt.
@@ -356,6 +405,33 @@ final class StableCameraCompositor extends VideoSource {
             } catch (RuntimeException e) {
                 retireCandidate("USB candidate setup failed");
             }
+        }
+
+        void beginPhone(Context app, long token, long deadline, PhoneFallbackOpenPermit currentOpenPermit) {
+            stagedPhoneToken = token;
+            if (!beginCandidate(deadline)) return;
+            final long epoch = candidateEpoch;
+            try {
+                PhoneCameraSource camera = new PhoneCameraSource(app,handler,new CameraInputSource.Observer() {
+                    @Override public void waiting(String ignored) {}
+                    @Override public void ready(String ignored) {
+                        if (worker == Worker.this && candidateEpoch == epoch && cameraCandidate instanceof PhoneCameraSource)
+                            candidateApproved = true;
+                    }
+                    @Override public void lost(String status) {
+                        if (worker == Worker.this && candidateEpoch == epoch) retireCandidate(status);
+                    }
+                },StreamSourceChoice.PHONE_BACK,outputFormat);
+                cameraCandidate = camera;
+                if (!camera.init(StreamPolicy.WIDTH, StreamPolicy.HEIGHT, StreamPolicy.FPS, 0))
+                    throw new IllegalStateException("Phone candidate format unavailable");
+                phoneVertices = ByteBuffer.allocateDirect(16*Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                    .put(camera.compositorMesh(W,H));
+                if (worker != this || !currentOpenPermit.getAsBoolean() || SystemClock.elapsedRealtime() >= deadline)
+                    throw new IllegalStateException("Phone candidate opening expired");
+                replacementTexture.setDefaultBufferSize(camera.captureWidth(),camera.captureHeight());
+                camera.start(replacementTexture);
+            } catch(RuntimeException e) { retireCandidate("Phone candidate setup failed; slate retained"); }
         }
 
         void openInput(int width, int height) {
@@ -383,9 +459,10 @@ final class StableCameraCompositor extends VideoSource {
         void retireCandidate(String reason) { retireCandidate(reason, false); }
         void retireCandidate(String reason, boolean permissionDenied) {
             CameraRecovery.Identity retiredAttachment = stagedIdentity;
+            long retiredPhone = stagedPhoneToken;
             ++candidateEpoch;
             candidatePending = false;
-            usbApproved = false;
+            candidateApproved = false;
             nextIdentityCheckMs = 0;
             pendingInput = inputOutstanding = inputReady = false;
             inputTimeNs = 0;
@@ -393,6 +470,8 @@ final class StableCameraCompositor extends VideoSource {
             readiness = null;
             phase = Phase.SLATE;
             stagedIdentity = null;
+            stagedPhoneToken = 0;
+            phoneVertices = null;
             candidateResult = reason;
             CameraInputSource candidate = cameraCandidate;
             cameraCandidate = null;
@@ -408,7 +487,8 @@ final class StableCameraCompositor extends VideoSource {
                 GLES20.glDeleteTextures(1, new int[]{externalTexture}, 0);
                 externalTexture = 0;
             }
-            notifyRetired(retiredAttachment, permissionDenied);
+            if (retiredPhone != 0) notifyPhoneRetired(retiredPhone);
+            else notifyRetired(retiredAttachment, permissionDenied);
         }
 
         void notifyRetired(CameraRecovery.Identity attachment, boolean permissionDenied) {
@@ -416,6 +496,14 @@ final class StableCameraCompositor extends VideoSource {
                 long epoch = candidateEpoch;
                 callbacks.post(() -> { if (worker == this && candidateEpoch == epoch) observer.candidateRetired(attachment, permissionDenied); });
             }
+        }
+
+        void notifyPhoneRetired(long token) {
+            // One input can be staged only after the session receives this actual
+            // post-release notification. A late callback cannot identify a new input.
+            if (observer != null && worker == this) callbacks.post(() -> {
+                if (worker == this) observer.phoneRetired(token);
+            });
         }
 
         void tick() {
@@ -452,18 +540,18 @@ final class StableCameraCompositor extends VideoSource {
                 if (readiness != null) {
                     switch (readiness.state(SystemClock.elapsedRealtime())) {
                         case TIMED_OUT -> retireCandidate("Candidate timed out without a drawable frame");
-                        case STALLED -> retireCandidate("USB frames stopped; slate restored");
+                        case STALLED -> retireCandidate("Camera frames stopped; slate restored");
                         default -> {}
                     }
                 }
 
                 long nowMs = SystemClock.elapsedRealtime();
-                if (cameraCandidate != null && usbApproved && nowMs >= nextIdentityCheckMs) {
+                if (cameraCandidate != null && candidateApproved && nowMs >= nextIdentityCheckMs) {
                     nextIdentityCheckMs = nowMs + 500;
-                    if (!cameraCandidate.readyNow()) retireCandidate("USB attachment or permission changed; slate restored");
+                    if (!cameraCandidate.readyNow()) retireCandidate("Camera attachment or permission changed; slate restored");
                 }
                 Phase frame = phase;
-                if (inputReady && (cameraCandidate == null || usbApproved)) {
+                if (inputReady && (cameraCandidate == null || candidateApproved)) {
                     try {
                         sample();
                         if (readiness == null || readiness.eligibleForOutput(SystemClock.elapsedRealtime()))
@@ -486,7 +574,7 @@ final class StableCameraCompositor extends VideoSource {
                 if (readiness != null && frame == Phase.REPLACEMENT
                         && readiness.presented(SystemClock.elapsedRealtime())) {
                     candidatePending = false;
-                    candidateResult = "Replacement USB texture presented";
+                    candidateResult = stagedPhoneToken != 0 ? "Replacement phone texture presented" : "Replacement USB texture presented";
                 }
                 if (readiness != null && frame == Phase.REPLACEMENT
                         && readiness.state(SystemClock.elapsedRealtime()) != RecoveryInputReadiness.State.LIVE) {
@@ -503,7 +591,10 @@ final class StableCameraCompositor extends VideoSource {
                     }
                     presented = frame;
                     if (frame == Phase.SLATE) notifyPresented(null);
-                    else if (frame == Phase.REPLACEMENT) notifyPresented(stagedIdentity);
+                    else if (frame == Phase.REPLACEMENT) {
+                        if (stagedPhoneToken != 0) notifyPhonePresented(stagedPhoneToken);
+                        else notifyPresented(stagedIdentity);
+                    }
                 }
                 phaseFrames++;
                 phase = frame;
@@ -522,6 +613,15 @@ final class StableCameraCompositor extends VideoSource {
                     || (identity != null && candidateEpoch != candidate)) return;
                 if (identity == null) observer.slatePresented();
                 else observer.cameraPresented(identity);
+            });
+        }
+
+        void notifyPhonePresented(long token) {
+            if (observer == null) return;
+            long transition=++presentationEpoch, candidate=candidateEpoch;
+            callbacks.post(() -> {
+                if (worker == this && presentationEpoch == transition && candidateEpoch == candidate)
+                    observer.phonePresented(token);
             });
         }
 
@@ -582,7 +682,7 @@ final class StableCameraCompositor extends VideoSource {
         }
 
         void sample() {
-            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform, cameraVertices);
+            matrixDraw(program, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture, pos, uv, matrix, transform, phoneVertices == null ? cameraVertices : phoneVertices);
         }
 
         void matrixDraw(int program, int target, int texture, int pos, int uv, int matrix, float[] transform, FloatBuffer mesh) {
