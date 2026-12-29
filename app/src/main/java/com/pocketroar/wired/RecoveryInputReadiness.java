@@ -40,7 +40,11 @@ final class RecoveryInputReadiness {
         if (closed) return State.CLOSED;
         if (presented) return nowMs - lastFrameMs >= stallMs ? State.STALLED : State.LIVE;
         if (nowMs >= warmDeadlineMs) return State.TIMED_OUT;
-        return lastTimestampNs == 0 ? State.WARMING : State.DRAWABLE;
+        if (lastTimestampNs == 0) return State.WARMING;
+        // A first frame waiting for candidate approval or an EGL swap can
+        // already be stale. Never cut away from the reconnecting slate
+        // using that old buffer, even inside the overall warmup deadline.
+        return nowMs - lastFrameMs >= stallMs ? State.STALLED : State.DRAWABLE;
     }
 
     void close() { closed = true; }
