@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 EXPECTED = {
     ("com.pocketroar.wired.DeviceStatusDeviceTest", "launchDisplaysAccessibleDeviceStatusBeforeConnecting"),
     ("com.pocketroar.wired.PortableLocalEncoderDeviceTest", "syntheticSourceRecordsDecodableLocalH264WithoutNetwork"),
+    ("com.pocketroar.wired.PortableLocalEncoderDeviceTest", "portraitSyntheticSourceRecordsDecodableLocalH264WithoutNetwork"),
 }
 
 

@@ -14,10 +14,19 @@ class PortableReportsTest(unittest.TestCase):
                 ET.SubElement(testcase, bad[1])
         ET.ElementTree(root).write(directory / name)
 
-    def test_exact_two_pass(self):
+    def test_exact_three_pass(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d); self.result(p, EXPECTED)
-            self.assertEqual(verify_reports(p), 2)
+            self.assertEqual(verify_reports(p), 3)
+
+    def test_missing_portrait_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            landscape_only = {key for key in EXPECTED if not key[1].startswith("portrait")}
+            self.assertEqual(len(landscape_only), 2)
+            self.result(p, landscape_only)
+            with self.assertRaises(ValueError):
+                verify_reports(p)
 
     def test_empty_missing_duplicate_and_unexpected_fail(self):
         keys = sorted(EXPECTED)

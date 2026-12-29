@@ -1,0 +1,99 @@
+name: Review Android regression tests
+
+on:
+  push:
+    branches: ['review/pocketroar-chat-renderer-recovery-20261229']
+    paths:
+      - '.github/workflows/review-android-tests.yml'
+      - 'app/src/test/java/com/pocketroar/wired/BackgroundUsbRecoveryTest.java'
+      - 'app/src/test/java/com/pocketroar/wired/PublicAdaptiveVideoBitrateTest.java'
+      - 'tools/*verify_portable_test_reports.py'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: github.repository == 'jongan69/pocketroar-wired' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [host, wiredApi34, wiredApi36]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run host tests, lint and unsigned package checks on the runner only
+        if: matrix.target == 'host'
+        run: |
+          python3 -m unittest discover -s tools
+          ./gradlew --no-daemon --dependency-verification strict :app:testDebugUnitTest :app:lintDebug
+          bash tools/build_play_package.sh
+      - name: Require the new cases and report executed counts
+        if: always() && matrix.target == 'host'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          required = {
+              ("BackgroundUsbRecoveryTest", "sameModelReplacementWaitsForResumeAndFreshAudioEvidence"),
+              ("BackgroundUsbRecoveryTest", "stopDuringGrantedBackgroundRetryInvalidatesVideoAndMicIdentity"),
+              ("PublicAdaptiveVideoBitrateTest", "silentTelemetryGapRequiresAnEntireNewRecoveryWindow"),
+          }
+          for build in ("Debug", "Release"):
+              root = Path(f"app/build/test-results/test{build}UnitTest")
+              cases = [c for report in root.glob("TEST-*.xml") for c in ET.parse(report).iter("testcase")]
+              passed = [(c.attrib["classname"].split(".")[-1], c.attrib["name"]) for c in cases
+                        if not any(c.find(tag) is not None for tag in ("skipped", "error", "failure"))]
+              print(f"{build}: {len(passed)}/{len(cases)} JVM tests passed")
+              if len(passed) != len(cases) or any(passed.count(key) != 1 for key in required):
+                  raise SystemExit(f"{build}: incomplete regression results")
+          PY
+
+      - name: Run only offline UI, disposable storage and synthetic video tests
+        if: matrix.target != 'host'
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          classes=(
+            com.pocketroar.wired.DeviceStatusDeviceTest
+            com.pocketroar.wired.PortableLocalEncoderDeviceTest
+            com.pocketroar.wired.ChatWorkspaceDeviceTest
+            com.pocketroar.wired.StudioWorkspaceDeviceTest
+            com.pocketroar.wired.CreatorSetupDeviceTest
+            com.pocketroar.wired.DestinationVaultDeviceTest
+          )
+          IFS=,
+          ./gradlew --no-daemon --dependency-verification strict ":app:${TARGET}DebugAndroidTest" \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            "-Pandroid.testInstrumentationRunnerArguments.class=${classes[*]}" \
+            -PwiredDebugMode=true -PwiredLabServer=rtmp://127.0.0.1:19355/live -PwiredLabKey=wired-test
+      - name: Require exact non-skipped instrumentation results without uploads
+        if: always() && matrix.target != 'host'
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.verify_portable_test_reports import EXPECTED, verify_reports
+          extra = {
+              ("ChatWorkspaceDeviceTest", "chatToggleKeepsExactPreviewAndAccessibleStop"),
+              ("StudioWorkspaceDeviceTest", "showsStandbyAndAccessibleActionsWithoutOpeningAnySource"),
+              ("CreatorSetupDeviceTest", "experimentalDestinationDoesNotReuseAnotherPlatformsCredentials"),
+              ("DestinationVaultDeviceTest", "seedDisposableUpdateFixture"),
+              ("DestinationVaultDeviceTest", "verifyDisposableUpdateFixture"),
+              ("DestinationVaultDeviceTest", "persistsPerPlatformEncryptedAndForgetsOneOnly"),
+          }
+          wanted = EXPECTED | {("com.pocketroar.wired." + cls, name) for cls, name in extra}
+          results = Path("app/build/outputs/androidTest-results/managedDevice/debug") / os.environ["TARGET"]
+          print(verify_reports(results, expected=wanted), "exact instrumentation cases passed")
+          PY

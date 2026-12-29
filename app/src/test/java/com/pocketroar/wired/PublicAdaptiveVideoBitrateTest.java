@@ -111,6 +111,19 @@ public final class PublicAdaptiveVideoBitrateTest {
         for(int t=25;t<40;t++)assertEquals(0,sample(a,t*1000L,0,3_000_000,t*10L,0,0));
         assertEquals(2_860_000,sample(a,40000,0,3_000_000,400,0,0));
     }
+    @Test public void silentTelemetryGapRequiresAnEntireNewRecoveryWindow() {
+        var a=new PublicAdaptiveVideoBitrate(CEILING);
+        lower(a);
+        for(int t=4;t<=18;t++) assertEquals(0,sample(a,t*1000L,0,3_000_000,t*10L,0,0));
+        // No reports for four seconds. The first fresh sample reestablishes
+        // the counter baseline. Only the next one starts a clean window.
+        for(int t=22;t<=37;t++) assertEquals(0,sample(a,t*1000L,0,3_000_000,t*10L,0,0));
+        int next=sample(a,38000,0,3_000_000,380,0,0);
+        assertEquals(2_860_000,next);
+        assertEquals(2_600_000,a.target());
+        a.applied(38000,next);
+        assertEquals(next,a.target());
+    }
     @Test public void noVideoProgressCannotRecoverEvenAtHighWireRate() {
         var a=new PublicAdaptiveVideoBitrate(CEILING);
         lower(a);
