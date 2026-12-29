@@ -13,6 +13,13 @@ final class KickChatLoadRecovery {
         return DELAYS_MS[attempts++];
     }
 
+    /** A system-reclaimed renderer can recover; a crashing page must not loop.
+     * An already-observed terminal failure must remain terminal. */
+    static Failure rendererGone(boolean crashed, Failure pending) {
+        if (pending != null && pending != Failure.TRANSIENT) return pending;
+        return crashed ? Failure.UNAVAILABLE : Failure.TRANSIENT;
+    }
+
     static Failure http(int status) {
         // Do not try to bypass sign-in, access restrictions or a provider rate limit.
         if (status == 401 || status == 403 || status == 429) return Failure.BLOCKED;

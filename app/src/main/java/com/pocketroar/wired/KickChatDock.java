@@ -34,6 +34,7 @@ final class KickChatDock extends LinearLayout {
     private final Button reload;
     private WebView web, failedView;
     private final KickChatLoadRecovery recovery = new KickChatLoadRecovery();
+    private KickChatLoadRecovery.Failure pendingFailure;
     private Runnable retryTask, timeoutTask;
     private String channel = "";
     private boolean enabled, loading;
@@ -224,7 +225,15 @@ final class KickChatDock extends LinearLayout {
                     handler.cancel(); failed(view,KickChatLoadRecovery.Failure.BLOCKED);
                 }
                 @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail) {
-                    if (active(view)) failed(view,KickChatLoadRecovery.Failure.UNAVAILABLE); return true;
+                    // The dead renderer cannot be reused. Remove and destroy this exact
+                    // view immediately; a memory-pressure kill may use the existing
+                    // bounded retry budget, but a crashing page must not retry itself.
+                    if (web == view) {
+                        pendingFailure = KickChatLoadRecovery.rendererGone(detail.didCrash(), pendingFailure);
+                        failedView = view;
+                        finishFailure(view,true);
+                    }
+                    return true;
                 }
             });
             content.removeAllViews();
@@ -250,25 +259,29 @@ final class KickChatDock extends LinearLayout {
         // Fence immediately; onPageFinished may arrive after an error but before
         // this posted disposal. Never mark a failed document as loaded.
         failedView = view;
+        pendingFailure = reason;
         cancelTimeout();
-        post(() -> {
-            if (!enabled || web != view || failedView != view) return;
-            dispose();
-            long delay = recovery.nextDelay(reason);
-            if (delay > 0) {
-                status.setText(getContext().getString(R.string.chat_retry_in, delay / 1000));
-                showPlaceholder(getContext().getString(R.string.chat_reconnecting), getContext().getString(R.string.chat_stream_unaffected));
-                retryTask = () -> {
-                    retryTask = null;
-                    if (enabled && web == null && !channel.isEmpty()) open();
-                };
-                postDelayed(retryTask, delay);
-            } else {
-                status.setText(reason == KickChatLoadRecovery.Failure.BLOCKED
-                    ? R.string.chat_access_restricted : R.string.chat_unavailable);
-                showPlaceholder(getContext().getString(R.string.chat_cant_open), getContext().getString(R.string.chat_check_connection));
-            }
-        });
+        post(() -> finishFailure(view,false));
+    }
+
+    private void finishFailure(WebView view, boolean rendererGone) {
+        if (!enabled || web != view || failedView != view) return;
+        KickChatLoadRecovery.Failure reason = pendingFailure;
+        dispose(rendererGone);
+        long delay = recovery.nextDelay(reason);
+        if (delay > 0) {
+            status.setText(getContext().getString(R.string.chat_retry_in, delay / 1000));
+            showPlaceholder(getContext().getString(R.string.chat_reconnecting), getContext().getString(R.string.chat_stream_unaffected));
+            retryTask = () -> {
+                retryTask = null;
+                if (enabled && web == null && !channel.isEmpty()) open();
+            };
+            postDelayed(retryTask, delay);
+        } else {
+            status.setText(reason == KickChatLoadRecovery.Failure.BLOCKED
+                ? R.string.chat_access_restricted : R.string.chat_unavailable);
+            showPlaceholder(getContext().getString(R.string.chat_cant_open), getContext().getString(R.string.chat_check_connection));
+        }
     }
 
     private void cancelTimeout() {
@@ -276,17 +289,20 @@ final class KickChatDock extends LinearLayout {
         timeoutTask = null;
     }
 
-    private void dispose() {
+    private void dispose() { dispose(false); }
+
+    private void dispose(boolean rendererGone) {
         cancelTimeout();
         if (retryTask != null) removeCallbacks(retryTask);
         retryTask = null;
         WebView old = web;
         web = null;
         failedView = null;
+        pendingFailure = null;
         loading = false;
         if (old == null) return;
         content.removeView(old);
-        try { old.stopLoading(); } catch (RuntimeException ignored) {}
+        if (!rendererGone) { try { old.stopLoading(); } catch (RuntimeException ignored) {} }
         try { old.destroy(); } catch (RuntimeException ignored) {}
     }
 }
