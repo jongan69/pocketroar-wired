@@ -127,8 +127,7 @@ public final class LabQuickstartDeviceTest {
                 else assertEquals(3_500_000,min[0]);
             } else SystemClock.sleep(useAdaptive ? 6000 : 1200);
             if (useAdaptive && !stress) inst.runOnMainSync(() -> assertTrue("Low-motion uncongested link keeps configured 3.5 Mb/s video target",
-                views(a).stream().filter(TextView.class::isInstance).map(v->((TextView)v).getText().toString())
-                    .anyMatch(t->t.contains("Target: 3500 kb/s"))));
+                ((String)field(a,"metrics")).contains("Target: 3500 kb/s")));
             inst.runOnMainSync(() -> {
                 button(a,"Stop").performClick();
                 if (useAdaptive && !stress) {

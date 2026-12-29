@@ -28,8 +28,8 @@ final class StreamSession {
     record View(State state,int generation,boolean active,StreamPolicy.Output output,
                 boolean synthetic,boolean recover,boolean cameraHolding,boolean phoneFallbackActive,NetworkPressureMonitor.Status pressure,
                 boolean everSent,boolean micAvailable,boolean micMuted,int reliefTarget,
-                String message,String metrics,String diagnostic,StreamPolicy.Mode activeMode) {
-        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,false,false,false,0,"","",null,null); }
+                String message,String metrics,String monitorSummary,String diagnostic,StreamPolicy.Mode activeMode) {
+        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,false,false,false,0,"","","",null,null); }
     }
     record Config(StreamSourceChoice source, boolean synthetic, boolean recover, boolean phoneFallback, StreamPolicy.Output output,
                   int bitrate, Bitmap graphic) {}
@@ -68,11 +68,13 @@ final class StreamSession {
     private long queueStatsAt=-1, queueBytes, reportedBitrate, lastVideoPackets,lastVideoAt;
     private int requestedFps,configuredBitrate,requestedBitrate;
     private String message="", metrics="";
+    private final LiveHealth liveHealth=new LiveHealth();
+    private String monitorSummary="";
     StreamSession(Context context, Owner owner) { this.context=context; this.owner=owner; }
     View view() {
         return new View(state,generation,engine!=null,activeOutput,activeSynthetic,activeRecoveryOptIn,
             cameraRecovery!=null && cameraRecovery.holding(),phoneFallbackPresented,networkPressure==null ? NetworkPressureMonitor.Status.UNKNOWN : networkPressure.status(),
-            everSent,recoveryMic!=null,recoveryMic!=null && recoveryMic.isMuted(),reliefTarget(),message,metrics,
+            everSent,recoveryMic!=null,recoveryMic!=null && recoveryMic.isMuted(),reliefTarget(),message,metrics,monitorSummary,
             sessionDiagnostics==null ? null : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime()),activeMode);
     }
     void device(DeviceReadiness.Snapshot snapshot) { lastDeviceSnapshot=snapshot; if(sessionDiagnostics!=null)sessionDiagnostics.device(snapshot); }
@@ -259,6 +261,18 @@ final class StreamSession {
         RecoveryMicrophoneRoute.Input input = recoveryMicRoute == null ? null : recoveryMicRoute.accepted();
         if (input == null || input.kind() == RecoveryMicrophoneRoute.Kind.DEFAULT) return "Android default routing";
         return input.kind() == RecoveryMicrophoneRoute.Kind.USB ? "USB camera input preferred" : "phone input preferred";
+    }
+
+    private LiveHealth.Microphone monitorMicrophone() {
+        if (recoveryMic == null) return LiveHealth.Microphone.UNKNOWN;
+        if (recoveryMic.isMuted()) return LiveHealth.Microphone.MUTED;
+        RecoveryMicrophoneRoute.Input input = recoveryMicRoute == null ? null : recoveryMicRoute.accepted();
+        if (input == null) return LiveHealth.Microphone.UNKNOWN;
+        return switch (input.kind()) {
+            case USB -> LiveHealth.Microphone.USB_PREFERRED;
+            case PHONE -> LiveHealth.Microphone.PHONE_PREFERRED;
+            case DEFAULT -> LiveHealth.Microphone.ANDROID_DEFAULT;
+        };
     }
 
     private void stopRecoveryMicrophoneRouting() {
@@ -473,7 +487,8 @@ final class StreamSession {
         activeMode=mode;
         state = State.CONNECTING;
         everSent = false;
-        reportedBitrate = 0;
+        reportedBitrate = -1;
+        monitorSummary="";
         queueBytes = -1;
         queueStatsAt = -1;
         networkPressure = new NetworkPressureMonitor();
@@ -502,6 +517,7 @@ final class StreamSession {
                 ui.post(() -> {
                     if (g != generation || state != State.CONNECTING) return;
                     state = State.PUBLISHING;
+                    liveHealth.connected(android.os.SystemClock.elapsedRealtime());
                     refreshRecoveryMicrophone(true);
                     // The encoder may have started before RTMP publish acceptance. Ask for
                     // a fresh IDR now instead of waiting for the next two-second GOP.
@@ -520,10 +536,13 @@ final class StreamSession {
                 ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
             }
             @Override public void onNewBitrate(long bitrate) {
+                final long sampleAt = android.os.SystemClock.elapsedRealtime();
                 ui.post(() -> {
-                    if (g != generation) return;
-                    reportedBitrate = bitrate;
-                    if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
+                    if (g != generation || state != State.PUBLISHING || engine == null || bitrate < 0) return;
+                    liveHealth.upload(sampleAt,bitrate);
+                    reportedBitrate = liveHealth.currentUpload(android.os.SystemClock.elapsedRealtime());
+                    if (sessionDiagnostics != null && reportedBitrate >= 0)
+                        sessionDiagnostics.throughput(reportedBitrate);
                 });
             }
             @Override public void onStreamingStats(StreamingStatsReport report) {
@@ -608,8 +627,13 @@ final class StreamSession {
             if (cameraRecovery == null || !cameraRecovery.holding())
                 put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
         }
-        metrics = ((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
-            + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
+        long measuredUpload = liveHealth.currentUpload(now);
+        monitorSummary=liveHealth.summary(now,dropped,droppedAudio,monitorMicrophone());
+        metrics = ((measuredUpload < 0 ? "Upload unavailable" : measuredUpload / 1000 + " kb/s up")
+            + "  ·  " + sent + " video packets sent  ·  "
+            + dropped + " video packets dropped  ·  " + droppedAudio + " audio packets dropped"
+            + "\n" + LiveHealth.micLabel(monitorMicrophone())
+            + "\nTarget: " + (requestedBitrate / 1000)
             + " kb/s  ·  Queue: " + (queueBytes < 0 || networkPressure == null || networkPressure.estimatedQueueMs() < 0
                 ? "—" : queueBytes / 1024 + " KiB") + "  ·  FPS cap: " + requestedFps
             + "  ·  " + getString(pressureText()));
@@ -682,7 +706,7 @@ final class StreamSession {
             try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
             try { old.release(); } catch (RuntimeException ignored) {}
         }
-        metrics=""; everSent=false;
+        metrics=""; monitorSummary=""; everSent=false;
         put(message); owner.ended();
     }
 }

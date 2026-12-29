@@ -195,7 +195,7 @@ public final class MainActivity extends Activity {
         streamDetails.setMinimumHeight(dp(48));
         streamDetails.setTooltipText("Stream details");
         streamDetails.setOnClickListener(v -> {
-            CharSequence metrics = stats.getText();
+            CharSequence metrics = sessionView.metrics().isEmpty() ? stats.getText() : sessionView.metrics();
             new AlertDialog.Builder(this).setTitle("Stream details")
                 .setMessage(headline.getText() + (metrics.length() == 0 ? "" : "\n\n" + metrics))
                 .setPositiveButton("Close", null).show();
@@ -1050,7 +1050,14 @@ public final class MainActivity extends Activity {
             if(chat!=null)chat.enabled(false);
         }
         if(!next.message().isEmpty())put(next.message());
-        if(!next.metrics().isEmpty() || next.state()==StreamSession.State.STOPPED){stats.setText(next.metrics());stats.setContentDescription(next.metrics());}
+        if(next.state()==StreamSession.State.PUBLISHING && !next.monitorSummary().isEmpty()){
+            if(!next.monitorSummary().contentEquals(stats.getText()))stats.setText(next.monitorSummary());
+            // Expand terse screen labels into full accessible descriptions.
+            stats.setContentDescription(next.monitorSummary()
+                .replace("V drops","video packets dropped").replace("A drops","audio packets dropped"));
+        }else if(next.state()==StreamSession.State.STOPPED || next.state()==StreamSession.State.CONNECTING){
+            stats.setText("");stats.setContentDescription("");
+        }
         configureWorkspace();controls();
         if(old.state()!=StreamSession.State.READY && next.state()==StreamSession.State.READY && pendingLabStart && workspaceResumed) {
             pendingLabStart=false;ui.post(() -> { if(workspaceResumed && mode()==StreamPolicy.Mode.LAB)requestStart(); });
