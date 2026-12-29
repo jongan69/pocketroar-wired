@@ -24,6 +24,12 @@ if (!(ownerPhoneFallback in ['true','false'])) throw new GradleException('wiredO
 if (ownerPhoneFallback == 'true' && debugFlag != 'true') throw new GradleException('Owner phone fallback requires engineering debug mode')
 if (ownerUvc15 == 'true' && debugFlag != 'true') throw new GradleException('UVC1.5 candidate requires explicit engineering debug mode')
 def sonyUvc = file('libs/UVCAndroid-sony-bulk-patched.aar')
+// Local explicit unsigned release-native qualification only. Ordinary release
+// and debug retain the original. Never put candidate binary/absolute path in Git.
+def heldNativePath = providers.gradleProperty('wiredHeldNativeAarPath').orElse('').get()
+def heldNativeAar = heldNativePath.isEmpty() ? null : file(heldNativePath)
+def expectedHeldNative = '11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21'
+
 def ownerNative = file('libs/UVCAndroid-uvc15-owner-arm.aar')
 def expectedOwnerNative = '59b901e2043c3e7839aa2b9504a18740fd1d21cfd222160e915c84c52210e843'
 def labServer = providers.gradleProperty('wiredLabServer')
@@ -110,7 +116,7 @@ dependencies {
       }
     }
   }
-  releaseImplementation files('libs/UVCAndroid-sony-bulk-patched.aar')
+  releaseImplementation files(heldNativeAar == null ? file('libs/UVCAndroid-sony-bulk-patched.aar') : heldNativeAar)
   debugImplementation files(ownerUvc15 == 'true' ? ownerNative : sonyUvc)
   implementation 'androidx.core:core:1.13.1'
   implementation 'androidx.core:core-ktx:1.13.1'
@@ -152,6 +158,26 @@ tasks.register('verifyOwnerUvc15') {
       if (abis != ['arm64-v8a','armeabi-v7a'].toSet()) throw new GradleException('Owner UVC1.5 candidate must be ARM-only')
     }
   }
+}
+// Actual candidate path is local-only and digest-bound. Never replace the
+// baseline proof, owner-debug artifact, or declared supported ABI set.
+if (heldNativeAar != null) {
+  tasks.register('verifyHeldNativeRelease') {
+    inputs.file(heldNativeAar)
+    doLast {
+      def digest = java.security.MessageDigest.getInstance('SHA-256').digest(heldNativeAar.bytes).encodeHex().toString()
+      if (digest != expectedHeldNative) throw new GradleException('Held all-ABI UVC candidate checksum mismatch')
+      new java.util.zip.ZipFile(heldNativeAar).withCloseable { archive ->
+        def members = archive.entries().findAll { it.name.startsWith('jni/') && it.name.endsWith('.so') }
+          .collect { it.name }.toSet()
+        def expected = ['arm64-v8a','armeabi-v7a','x86','x86_64'].collectMany { abi ->
+          ['libuvc.so','libUVCCamera.so','libusb1.0.so','libjpeg-turbo212.so','libyuv.so'].collect { lib -> "jni/${abi}/${lib}".toString() }
+        }.toSet()
+        if (members != expected) throw new GradleException('Held UVC candidate exact four-ABI inventory mismatch')
+      }
+    }
+  }
+  tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn('verifyHeldNativeRelease') }
 }
 tasks.named('preBuild').configure { dependsOn('verifySonyUvc', prepareNotices) }
 if (ownerUvc15 == 'true') tasks.matching { it.name == 'preDebugBuild' }.configureEach { dependsOn('verifyOwnerUvc15') }

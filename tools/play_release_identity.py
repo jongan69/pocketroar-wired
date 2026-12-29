@@ -77,6 +77,8 @@ def source_release(root,tag,expected_commit,expected_version,require_head=False)
 
 def plan_receipt(identity,artifact_receipt,run_id):
     require(isinstance(run_id,str) and run_id.isdecimal(),"Missing CI run provenance")
+    require(artifact_receipt.get("nativeCandidateHeld") is not True,
+            "Held native candidate cannot qualify a production plan")
     manifest=artifact_receipt.get("manifest",{})
     require(manifest.get("package")==PACKAGE and manifest.get("versionCode")==identity["versionCode"] and
             manifest.get("versionName")==identity["versionName"] and manifest.get("targetSdk")==36 and

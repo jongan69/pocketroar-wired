@@ -82,6 +82,7 @@ class GateTests(unittest.TestCase):
             rec=plan_receipt(identity,p,"123")
             self.assertFalse(rec["distributionAuthorized"]);self.assertEqual(rec["source"]["sourceCommit"],sha)
             with self.assertRaises(ValueError):plan_receipt(identity,{**p,"storeReadyGateChecked":False},"123")
+            with self.assertRaisesRegex(ValueError,"Held native candidate"):plan_receipt(identity,{**p,"nativeCandidateHeld":True},"123")
 
 class TransitionTests(unittest.TestCase):
     def test_internal_activate_and_closed_promote_exact_version(self):

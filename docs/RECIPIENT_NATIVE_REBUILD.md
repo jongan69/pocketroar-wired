@@ -92,3 +92,38 @@ native ELF alignment, not necessarily every required transitive NOTICE.
 Do not equate the relink exercise with legal advice or mark the existing
 release gate passed solely from this test. No actual Play artifact or
 license-review record was submitted.
+
+## Held all-ABI UVC 1.5 candidate (separate unsigned engineering lane)
+
+The default remains the original AAR above. The optional held candidate
+SHA-256 `11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21`
+is rebuilt from that same precise corresponding SDK source with the following sequential
+[published patch files](https://github.com/jongan69/pocketroar-wired/tree/77f827ef484b5f399e97fa79374ef1943f38472a/docs/patches/uvc15-owner):
+`action6-uvc15.patch`, `generic-mjpeg/strict-iso-mjpeg.patch`,
+`diagnostics/diagnostics.patch`. The exact provenance and per-ABI original,
+rebuilt and packaged SHA-256 values are in the app source
+`docs/patches/uvc15-owner/all-abi-native-provenance.json`. Rebuild with
+NDK26.1.10909125 and native host YASM1.3.0 as described in
+`tools/rebuild_held_uvc_all_abi.py`, providing an existing local copy of the
+exact SDK git revision and a **new** disposable output directory. No original
+SDK worktree or artifact is modified by this script. The reproducibility
+recipe checks three source digests, runs the descriptor/probe/strict parser
+regressions, builds four ABIs with normalized file prefixes, compares
+dynamic exports, SONAME and NEEDED, and repackages only the eight changed
+`libuvc`/ `libUVCCamera` members. The expected final archive hash must match,
+never silently accept a divergent build. All original LGPL libusb objects,
+other native objects, Java classes, metadata and notices remain unchanged.
+
+An unsigned candidate package may be built locally with
+`-PwiredHeldNativeAarPath=/absolute/path/to/the/rebuilt.aar` and verified
+with `--held-native-aar` on the package verifier. The exact selected
+native bytes are independently checked against both the AAB and APK.
+This lane cannot qualify the production store gate or internal Play
+distribution and does not enable owner-debug camera fallback flags. The
+older recipient exercise above verifies the original default wrapper; it
+does not certify the held wrapper. A reviewed recipient re-link exercise
+must replace the actual candidate LGPL libusb dependencies and load its
+unchanged wrapper with the modified library on the supported emulator(s).
+No signing, upload, distribution or live device installation is authorized
+by the candidate qualification. Recipients may always build and modify
+their own copies as permitted by the applicable licenses.

@@ -43,3 +43,11 @@ source and recipient rebuild](docs/RECIPIENT_NATIVE_REBUILD.md).
 This technical inventory and packaging proof is not legal certification;
 review distribution terms, applicability and source availability before
 distribution and whenever dependencies change.
+
+The separate, locally selected unsigned [held UVC all-ABI candidate](docs/RECIPIENT_NATIVE_REBUILD.md#held-all-abi-uvc-15-candidate-separate-unsigned-engineering-lane)
+uses the same original UVC source plus three explicitly published patches;
+only the eight libuvc/libUVCCamera objects are replaced. Its exact artifact and
+source provenance is independently pinned; the default AAR is unchanged.
+The LGPL libusb objects are byte-identical, and source/replacement rights
+remain available. This is engineering evidence, not a binary-distribution
+or physical-camera approval.

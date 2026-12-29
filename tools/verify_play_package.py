@@ -15,6 +15,16 @@ from play_symbol_inventory import inventory as symbol_inventory
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 EXPECTED_ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86": (1, 3), "x86_64": (2, 62)}
 PAGE = 16384
+ORIGINAL_UVC_SHA = "4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9"
+HELD_UVC_SHA = "11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21"
+UVC_LIBS = {"libuvc.so","libUVCCamera.so","libusb1.0.so","libjpeg-turbo212.so","libyuv.so"}
+UVC_CHANGED = {"libuvc.so","libUVCCamera.so"}
+HELD_UVC_PATCHES = {
+    "action6-uvc15.patch":"507535e75cf299888fade0626a1b582438c30a9f36eecd82e68804afa919ebdd",
+    "generic-mjpeg/strict-iso-mjpeg.patch":"bdfaeb3c4dea683e728485cae67397784af9d4036b865e644ad5eb4e7cf9e2bf",
+    "diagnostics/diagnostics.patch":"a937d66304dad12d3210ae97514fc6c8e6f712d6943a3a7f58ecf52314716dc4",
+}
+
 PACKAGE = "com.pocketroar.wired"
 REQUIRED_EVIDENCE = {"physical_camera_streaming", "camera_swap_audio_thermal", "official_platform_scope",
                      "native_license_and_relink", "runtime_privacy_and_data_safety", "play_console_test_eligibility",
@@ -75,11 +85,63 @@ def native_inventory(z, prefix):
     require(set(abi for abi, _ in found) == set(EXPECTED_ABIS), "Expected four supported native ABIs missing")
     return found
 
-def inspect_zip(file, prefix, notices, expected_native, sentinel):
+def pinned_uvc_bytes(original, candidate=None):
+    require(sha256(original.read_bytes()) == ORIGINAL_UVC_SHA, "Pinned original UVC AAR digest mismatch")
+    expected={(abi,lib) for abi in EXPECTED_ABIS for lib in UVC_LIBS}
+    with zipfile.ZipFile(original) as source:
+        require(set(native_inventory(source,"jni/"))==expected, "Original UVC inventory changed")
+        if candidate is None:
+            return {(abi,lib):sha256(source.read(f"jni/{abi}/{lib}")) for abi,lib in expected}
+        require(sha256(candidate.read_bytes()) == HELD_UVC_SHA, "Pinned held UVC AAR digest mismatch")
+        with zipfile.ZipFile(candidate) as held:
+            require(all_entries(source)==all_entries(held) and set(native_inventory(held,"jni/"))==expected,
+                    "Held UVC inventory differs from original")
+            changed={n for n in source.namelist() if source.read(n)!=held.read(n)}
+            require(changed=={f"jni/{abi}/{lib}" for abi in EXPECTED_ABIS for lib in UVC_CHANGED},
+                    "Held UVC must replace only the exact eight reviewed native entries")
+            return {(abi,lib):sha256(held.read(f"jni/{abi}/{lib}")) for abi,lib in expected}
+
+def verify_held_uvc_provenance(root, original, candidate, hashes):
+    proof_root=root/"docs/patches/uvc15-owner"
+    proof=json.loads((proof_root/"all-abi-native-provenance.json").read_text())
+    require(proof.get("sourceCommit")=="b789e93cb6cbcd4a0e5528e82da58c964de567a1" and
+            proof.get("upstreamCommit")=="fcdae5f9a194e2111d57019176b53470a120415b" and
+            proof.get("originalAarSha256")==ORIGINAL_UVC_SHA and proof.get("candidateAarSha256")==HELD_UVC_SHA and
+            proof.get("ndkVersion")=="26.1.10909125" and
+            proof.get("ndkDarwinArchiveSha256")=="4b0ea6148a9a2337e62a0c0c7ac59ff1edc38d69b81d9c58251897d23f7fa321" and
+            proof.get("hostYasmVersion")=="1.3.0" and
+            proof.get("hostYasmSourceSha256")=="3dce6601b495f5b3d45b59f7d2492a340ee7e84b5beca17e48f862502bd5603f" and
+            proof.get("distributionReady") is False and proof.get("qualifiedPhysicalCamera") is False,
+            "Held native provenance identity or status changed")
+    require(proof["patches"]==[{"path":name,"sha256":digest} for name,digest in HELD_UVC_PATCHES.items()] and
+            all(sha256((proof_root/name).read_bytes())==digest for name,digest in HELD_UVC_PATCHES.items()),
+            "Held native source patch digests changed")
+    names={f"jni/{abi}/{lib}" for abi,lib in hashes}
+    changed={f"jni/{abi}/{lib}" for abi in EXPECTED_ABIS for lib in UVC_CHANGED}
+    require(set(proof["libraries"])==names and set(proof["changedEntries"])==changed,
+            "Held native provenance inventory changed")
+    with zipfile.ZipFile(original) as base,zipfile.ZipFile(candidate) as held:
+        for abi,lib in hashes:
+            name=f"jni/{abi}/{lib}"; row=proof["libraries"][name]
+            require(row["originalSha256"]==sha256(base.read(name)) and
+                    row["packagedCandidateSha256"]==sha256(held.read(name))==hashes[(abi,lib)] and
+                    row["replacement"]==(name in changed) and row["alignment"]>=PAGE and
+                    (name not in changed or (row["rebuiltSha256"]==hashes[(abi,lib)] and
+                     row["crossPathReproducibility"]=="byte-identical")),
+                    "Held native provenance member mismatch: "+name)
+
+def inspect_zip(file, prefix, notices, expected_native, sentinel, expected_native_hashes=None):
     with zipfile.ZipFile(file) as z:
         names = all_entries(z)
         natives = native_inventory(z, prefix + "lib/")
         require(set(expected_native).issubset(natives), "Pinned UVC native entries missing")
+        if expected_native_hashes is not None:
+            require(set(expected_native_hashes)==set(expected_native)==set(natives),
+                    "Exact native packaged inventory changed")
+            require(all(sha256(z.read(f"{prefix}lib/{abi}/{lib}"))==digest
+                        for (abi,lib),digest in expected_native_hashes.items()),
+                    "Packaged native library differs from exact selected AAR")
+
         for name, body in notices.items():
             location = prefix + "assets/legal/" + name
             require(location in names and z.read(location) == body, "Missing or changed packaged legal notice: " + name)
@@ -296,12 +358,18 @@ def main():
     p.add_argument("--expected-version-code", type=int)
     p.add_argument("--runtime-notices",type=pathlib.Path,required=True)
     p.add_argument("--require-store-ready", action="store_true")
+    p.add_argument("--held-native-aar", type=pathlib.Path,
+                   help="Exact locally pinned unsigned-only candidate; never store-ready")
     args = p.parse_args()
+    require(not(args.held_native_aar and args.require_store_ready),
+            "Held all-ABI native candidate cannot qualify any store release")
     root = args.repo_root
     cfg = args.buildconfig.read_text()
     require(re.search(r"\bWIRED_DEBUG_MODE\s*=\s*false\s*;", cfg) and
             all(re.search(r"\b" + field + r'\s*=\s*""\s*;', cfg) for field in ("WIRED_LAB_SERVER","WIRED_LAB_KEY")),
             "Release BuildConfig exposes lab mode or values")
+    require(re.search(r"\bWIRED_OWNER_PHONE_FALLBACK\s*=\s*false\s*;",cfg),
+            "Release BuildConfig exposes owner phone experiment")
     notices = {str(x.relative_to(root)):x.read_bytes() for x in (root / "licenses").rglob("*") if x.is_file()}
     notices.update({n:(root/n).read_bytes() for n in ("LICENSE","THIRD_PARTY_NOTICES.md")})
     notices.update({n:(root/"docs"/n).read_bytes() for n in ("RECIPIENT_NATIVE_REBUILD.md","runtime-license-inventory.json")})
@@ -309,18 +377,20 @@ def main():
     rules = root/"app/src/main/res/xml"
     backup_rule_contents((rules/"no_backup_legacy.xml").read_text(),(rules/"no_backup_rules.xml").read_text())
     require(len(notices)>=11, "Incomplete existing legal bundle")
-    with zipfile.ZipFile(root/"app/libs/UVCAndroid-sony-bulk-patched.aar") as z:
-        expected_native = native_inventory(z,"jni/")
-    require(sha256((root/"app/libs/UVCAndroid-sony-bulk-patched.aar").read_bytes()) ==
-            "4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9", "Pinned UVC AAR digest mismatch")
+    expected_native_hashes=pinned_uvc_bytes(root/"app/libs/UVCAndroid-sony-bulk-patched.aar",args.held_native_aar)
+    expected_native=set(expected_native_hashes)
+    if args.held_native_aar:
+        verify_held_uvc_provenance(root,root/"app/libs/UVCAndroid-sony-bulk-patched.aar",
+                                    args.held_native_aar,expected_native_hashes)
+
     require(sha256(args.bundletool.read_bytes())=="a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29", "Pinned bundletool SHA mismatch")
     run("java","-jar",str(args.bundletool),"validate","--bundle="+str(args.aab))
     manifest = manifest_info(run("java","-jar",str(args.bundletool),"dump","manifest","--bundle="+str(args.aab),"--module=base"))
     config = run("java","-jar",str(args.bundletool),"dump","config","--bundle="+str(args.aab))
     require("PAGE_ALIGNMENT_16K" in config and "PAGE_ALIGNMENT_4K" not in config, "Bundle requests non-16 KB generated APK alignment")
     sentinels = ("wired-test","rtmp://127.0.0.1:19355/live","play-ci-lab-sentinel","play-ci-sentinel")
-    a = inspect_zip(args.aab,"base/",notices,expected_native,sentinels)
-    apk = inspect_zip(args.apk,"",notices,expected_native,sentinels)
+    a = inspect_zip(args.aab,"base/",notices,expected_native,sentinels,expected_native_hashes)
+    apk = inspect_zip(args.apk,"",notices,expected_native,sentinels,expected_native_hashes)
     run(str(args.zipalign),"-c","-P","16","4",str(args.apk))
     verify_packaged_backup(args.apk,args.zipalign.parent/"aapt2")
     with zipfile.ZipFile(args.aab) as bundle:
@@ -333,6 +403,8 @@ def main():
     print(json.dumps({"manifest":manifest,"aab":a,"apk":apk,"aabSha256":sha256(args.aab.read_bytes()),
                       "bundleRequests16KB":True,"apkZipalign16KB":True,"storeReadyGateChecked":args.require_store_ready,
                       "releaseGateReady":gate.get("ready") is True,"unsigned":True,
+                      "nativeCandidateHeld":args.held_native_aar is not None,
+                      "selectedNativeAarSha256":HELD_UVC_SHA if args.held_native_aar else ORIGINAL_UVC_SHA,
                       "crashDiagnostics":symbol_inventory(args.aab)},sort_keys=True))
 
 if __name__ == "__main__":

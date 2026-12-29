@@ -1,0 +1,412 @@
+{
+  "sourceCommit": "b789e93cb6cbcd4a0e5528e82da58c964de567a1",
+  "upstreamCommit": "fcdae5f9a194e2111d57019176b53470a120415b",
+  "patches": [
+    {
+      "path": "action6-uvc15.patch",
+      "sha256": "507535e75cf299888fade0626a1b582438c30a9f36eecd82e68804afa919ebdd"
+    },
+    {
+      "path": "generic-mjpeg/strict-iso-mjpeg.patch",
+      "sha256": "bdfaeb3c4dea683e728485cae67397784af9d4036b865e644ad5eb4e7cf9e2bf"
+    },
+    {
+      "path": "diagnostics/diagnostics.patch",
+      "sha256": "a937d66304dad12d3210ae97514fc6c8e6f712d6943a3a7f58ecf52314716dc4"
+    }
+  ],
+  "ndkVersion": "26.1.10909125",
+  "ndkDarwinArchiveSha256": "4b0ea6148a9a2337e62a0c0c7ac59ff1edc38d69b81d9c58251897d23f7fa321",
+  "hostYasmVersion": "1.3.0",
+  "hostYasmSourceSha256": "3dce6601b495f5b3d45b59f7d2492a340ee7e84b5beca17e48f862502bd5603f",
+  "qualifiedPhysicalCamera": false,
+  "distributionReady": false,
+  "reproducibility": "two separate normalized clean native builds; exact 8 changed libraries byte-identical; two x86 JPEG build-ID differences not shipped; all 12 unchanged libraries retained",
+  "originalAarSha256": "4f12863b00c3410c766e22bcd98d6cf38c145998aff8d43a7cab1f05d0d162d9",
+  "ownerArmAarSha256": "59b901e2043c3e7839aa2b9504a18740fd1d21cfd222160e915c84c52210e843",
+  "libraries": {
+    "jni/arm64-v8a/libUVCCamera.so": {
+      "rebuiltSha256": "cb59aea3a1ae0e7e619e9bbc4077278fcb250122de5ad202ef4a7a7358bfc5ba",
+      "originalSha256": "9d14c6d19ee2e9a30afadd6c2b382e8edd51561414fa17a4f882dd97456da668",
+      "ownerArmSha256": "95b0f77614095e4b274dafbbbbe2babdfba4c8cd57fd1b5c113325fa35f6b4cc",
+      "exports": 233,
+      "alignment": 16384,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libstdc++.so",
+        "libusb1.0.so",
+        "libuvc.so",
+        "libyuv.so"
+      ],
+      "soname": "libUVCCamera.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "cb59aea3a1ae0e7e619e9bbc4077278fcb250122de5ad202ef4a7a7358bfc5ba"
+    },
+    "jni/arm64-v8a/libjpeg-turbo212.so": {
+      "rebuiltSha256": "a75fb7c17ad8f0eed4e6a1026290d02036a3a263d96c63e262c9ff114cf15039",
+      "originalSha256": "6d8e334de71ef6b41e493663aea824778559061b443bd263aa66f8310663021f",
+      "ownerArmSha256": "6d8e334de71ef6b41e493663aea824778559061b443bd263aa66f8310663021f",
+      "exports": 287,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "soname": "libjpeg-turbo212.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "6d8e334de71ef6b41e493663aea824778559061b443bd263aa66f8310663021f"
+    },
+    "jni/arm64-v8a/libusb1.0.so": {
+      "rebuiltSha256": "62aabe452ffc327b69c6e7a9cfb3fc1a7a77cf77f4f6900047c38cbf9103e4fc",
+      "originalSha256": "1a32447e0605dc31b1abf639e08f2b0f1963bb3594dc110b3b15286b93bad6be",
+      "ownerArmSha256": "1a32447e0605dc31b1abf639e08f2b0f1963bb3594dc110b3b15286b93bad6be",
+      "exports": 91,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ],
+      "soname": "libusb1.0.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "1a32447e0605dc31b1abf639e08f2b0f1963bb3594dc110b3b15286b93bad6be"
+    },
+    "jni/arm64-v8a/libuvc.so": {
+      "rebuiltSha256": "49bbb53ac2fe0b5e8bf0ef07fe8e298ddbf51ad2e632defdd055bebb6c01b3c9",
+      "originalSha256": "7461cc137530ecd0320c7402b644cfeba48ff76b8ab167e03d2c90e483c78a7c",
+      "ownerArmSha256": "be23ecb83f0de668d23f2b076542527e93a3093f9dafd567167bbf72fb5b01f4",
+      "exports": 211,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libusb1.0.so"
+      ],
+      "soname": "libuvc.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "49bbb53ac2fe0b5e8bf0ef07fe8e298ddbf51ad2e632defdd055bebb6c01b3c9"
+    },
+    "jni/arm64-v8a/libyuv.so": {
+      "rebuiltSha256": "031b1c04f021796f38cfce954f94beac86009ad183443b46a8f4edf3c4bc1d9a",
+      "originalSha256": "9912738c645e15506373260643df83e13e65bf239aece75604af1001fe742734",
+      "ownerArmSha256": "9912738c645e15506373260643df83e13e65bf239aece75604af1001fe742734",
+      "exports": 1355,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "libm.so",
+        "libstdc++.so"
+      ],
+      "soname": "libyuv.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "9912738c645e15506373260643df83e13e65bf239aece75604af1001fe742734"
+    },
+    "jni/armeabi-v7a/libUVCCamera.so": {
+      "rebuiltSha256": "384b4fabd230a81190fc7d573aa3e7bdeacdf04883cc760749d593fa9afbfdcc",
+      "originalSha256": "07b7980871629ba97349aba16574f25e230e8e29d0b2bf287e78202bcde66651",
+      "ownerArmSha256": "b8a2d649b9c53c82540e300b4b2e078f4f3f84cf25caae00e4f8352f2f0532c4",
+      "exports": 233,
+      "alignment": 16384,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libstdc++.so",
+        "libusb1.0.so",
+        "libuvc.so",
+        "libyuv.so"
+      ],
+      "soname": "libUVCCamera.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "384b4fabd230a81190fc7d573aa3e7bdeacdf04883cc760749d593fa9afbfdcc"
+    },
+    "jni/armeabi-v7a/libjpeg-turbo212.so": {
+      "rebuiltSha256": "c55b11e62b585d537393c38d29b0c2660e9feecd290871f6927bc598f106bc3e",
+      "originalSha256": "7292f5b3021e1918b1f3152e90cde5cab3998a735a3e81c748fbafdaea5531b3",
+      "ownerArmSha256": "7292f5b3021e1918b1f3152e90cde5cab3998a735a3e81c748fbafdaea5531b3",
+      "exports": 278,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "soname": "libjpeg-turbo212.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "7292f5b3021e1918b1f3152e90cde5cab3998a735a3e81c748fbafdaea5531b3"
+    },
+    "jni/armeabi-v7a/libusb1.0.so": {
+      "rebuiltSha256": "4bff24a0d70f7da823d04269aaf74815f550f5ce59a885e307c9044d839cec18",
+      "originalSha256": "53c6d1d6440c5abe108101e66b85339a46f5da319b9ed0eca9f29711a1af6543",
+      "ownerArmSha256": "53c6d1d6440c5abe108101e66b85339a46f5da319b9ed0eca9f29711a1af6543",
+      "exports": 91,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ],
+      "soname": "libusb1.0.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "53c6d1d6440c5abe108101e66b85339a46f5da319b9ed0eca9f29711a1af6543"
+    },
+    "jni/armeabi-v7a/libuvc.so": {
+      "rebuiltSha256": "55d805e55f8857c0dffb78648f46f13b02bb90abd0365e617c4f48958a27d9b2",
+      "originalSha256": "5e27fc59c36afa2ffb2dab54b6b1f63eda30e1cb8d6aa08165c11ad20643fccc",
+      "ownerArmSha256": "e6146800091149988ccd34da157ed60a11c39e0e1ea31969bc56fb179d9968d2",
+      "exports": 211,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libusb1.0.so"
+      ],
+      "soname": "libuvc.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "55d805e55f8857c0dffb78648f46f13b02bb90abd0365e617c4f48958a27d9b2"
+    },
+    "jni/armeabi-v7a/libyuv.so": {
+      "rebuiltSha256": "a89c69dfc05867269e0fc2bc8475c6030ecd8c8efcf85be54ced7a85aee7d001",
+      "originalSha256": "4eddb3f878278c214691da4fbdbf774de7a69378398340279c4811eec1d7b345",
+      "ownerArmSha256": "4eddb3f878278c214691da4fbdbf774de7a69378398340279c4811eec1d7b345",
+      "exports": 1349,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "libm.so",
+        "libstdc++.so"
+      ],
+      "soname": "libyuv.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "4eddb3f878278c214691da4fbdbf774de7a69378398340279c4811eec1d7b345"
+    },
+    "jni/x86/libUVCCamera.so": {
+      "rebuiltSha256": "52df722ff684ab1ccc530f3e0c8883617bca870eb2e7f413ea25f30265f79981",
+      "originalSha256": "b033ae8108c4b6483bfa14f3396ee45b1aaaeb926315f65d3c77cdc22b5aaeb9",
+      "ownerArmSha256": null,
+      "exports": 233,
+      "alignment": 16384,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libstdc++.so",
+        "libusb1.0.so",
+        "libuvc.so",
+        "libyuv.so"
+      ],
+      "soname": "libUVCCamera.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "52df722ff684ab1ccc530f3e0c8883617bca870eb2e7f413ea25f30265f79981"
+    },
+    "jni/x86/libjpeg-turbo212.so": {
+      "rebuiltSha256": "8e4a903a49e69342ecd5755a6588026a88ccc409c204037d9be4cbe3d3c91336",
+      "originalSha256": "05de6090634b04e673099f8436459951a98dd315f90dcfda77034dc1fb3f2ab6",
+      "ownerArmSha256": null,
+      "exports": 231,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "soname": "libjpeg-turbo212.so",
+      "replacement": false,
+      "crossPathReproducibility": "build-id-only difference; original shipping lib retained",
+      "packagedCandidateSha256": "05de6090634b04e673099f8436459951a98dd315f90dcfda77034dc1fb3f2ab6"
+    },
+    "jni/x86/libusb1.0.so": {
+      "rebuiltSha256": "5576e0eb9362d44d80b83a888928aefb58753045fe0b6d98cce441038822a490",
+      "originalSha256": "5cebe7ba5b9e49bf5ebcaeb39f097d800ec49d35d9f5b6b7e6cf0e2d7f122d98",
+      "ownerArmSha256": null,
+      "exports": 91,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ],
+      "soname": "libusb1.0.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "5cebe7ba5b9e49bf5ebcaeb39f097d800ec49d35d9f5b6b7e6cf0e2d7f122d98"
+    },
+    "jni/x86/libuvc.so": {
+      "rebuiltSha256": "bd7c99c9aec954f8ea30b98456924e59c33955cf252a3cc0e4b3b68dc6d172bd",
+      "originalSha256": "20805590df0146f578a68adff9b5972db7ab70db1ce6246251952b99270d1427",
+      "ownerArmSha256": null,
+      "exports": 211,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libusb1.0.so"
+      ],
+      "soname": "libuvc.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "bd7c99c9aec954f8ea30b98456924e59c33955cf252a3cc0e4b3b68dc6d172bd"
+    },
+    "jni/x86/libyuv.so": {
+      "rebuiltSha256": "5aa65e23bfac8e8bccf5928542621ef3cc16c147cc26303bbf75f606b3651d17",
+      "originalSha256": "92ab5b533d6de5e4d10428f912669067fd6e113c230618bb087fb2b20c4f6d44",
+      "ownerArmSha256": null,
+      "exports": 1558,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "libm.so",
+        "libstdc++.so"
+      ],
+      "soname": "libyuv.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "92ab5b533d6de5e4d10428f912669067fd6e113c230618bb087fb2b20c4f6d44"
+    },
+    "jni/x86_64/libUVCCamera.so": {
+      "rebuiltSha256": "9685d7f20f49b64780d03db6ed11c53b09c741fb6abb1a88945ab251a40670eb",
+      "originalSha256": "d8ae01a7b620cfe79fb837a29291cd4119eab52d91351bf788ad57ca6b0b12b6",
+      "ownerArmSha256": null,
+      "exports": 233,
+      "alignment": 16384,
+      "needed": [
+        "libandroid.so",
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libstdc++.so",
+        "libusb1.0.so",
+        "libuvc.so",
+        "libyuv.so"
+      ],
+      "soname": "libUVCCamera.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "9685d7f20f49b64780d03db6ed11c53b09c741fb6abb1a88945ab251a40670eb"
+    },
+    "jni/x86_64/libjpeg-turbo212.so": {
+      "rebuiltSha256": "695cfb6754f9d3d1705f66b65ec923314da48b083dbf51b246c965a1d64eda22",
+      "originalSha256": "44c791a36493b8dfb1f6714e4e2573cad1a9b42ac888adc78c002eb18eb8d6f1",
+      "ownerArmSha256": null,
+      "exports": 231,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libm.so"
+      ],
+      "soname": "libjpeg-turbo212.so",
+      "replacement": false,
+      "crossPathReproducibility": "build-id-only difference; original shipping lib retained",
+      "packagedCandidateSha256": "44c791a36493b8dfb1f6714e4e2573cad1a9b42ac888adc78c002eb18eb8d6f1"
+    },
+    "jni/x86_64/libusb1.0.so": {
+      "rebuiltSha256": "08990c607e449a11213141636ff93209f44bf50492cfa6dc92d96bee17e6e742",
+      "originalSha256": "39dd197626b4cc7b591200dff896fd5d3109065aec11db5fe42ac3ad941f3743",
+      "ownerArmSha256": null,
+      "exports": 91,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "liblog.so",
+        "libm.so"
+      ],
+      "soname": "libusb1.0.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "39dd197626b4cc7b591200dff896fd5d3109065aec11db5fe42ac3ad941f3743"
+    },
+    "jni/x86_64/libuvc.so": {
+      "rebuiltSha256": "cd4b9cc8e90c08ac83ad7ac675522b4f4bfce4ccf11f9d0a5dfd246fae7b9929",
+      "originalSha256": "d3fcfeebab5cf24b7b8338f6a690e3f46e2100e493242fdeb3de384fd55ead53",
+      "ownerArmSha256": null,
+      "exports": 211,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "liblog.so",
+        "libm.so",
+        "libusb1.0.so"
+      ],
+      "soname": "libuvc.so",
+      "replacement": true,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "cd4b9cc8e90c08ac83ad7ac675522b4f4bfce4ccf11f9d0a5dfd246fae7b9929"
+    },
+    "jni/x86_64/libyuv.so": {
+      "rebuiltSha256": "e6663b58fb7d4e1c29094648d1a69752145ee9495fc0400d70d69c2fb0957d77",
+      "originalSha256": "0b189fa63279a556aee9d4c305a4aadc3437ec9f7399b7601666d0d4f8fda354",
+      "ownerArmSha256": null,
+      "exports": 1566,
+      "alignment": 16384,
+      "needed": [
+        "libc.so",
+        "libdl.so",
+        "libjpeg-turbo212.so",
+        "libm.so",
+        "libstdc++.so"
+      ],
+      "soname": "libyuv.so",
+      "replacement": false,
+      "crossPathReproducibility": "byte-identical",
+      "packagedCandidateSha256": "0b189fa63279a556aee9d4c305a4aadc3437ec9f7399b7601666d0d4f8fda354"
+    }
+  },
+  "candidateAarSha256": "11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21",
+  "changedEntries": [
+    "jni/arm64-v8a/libUVCCamera.so",
+    "jni/arm64-v8a/libuvc.so",
+    "jni/armeabi-v7a/libUVCCamera.so",
+    "jni/armeabi-v7a/libuvc.so",
+    "jni/x86/libUVCCamera.so",
+    "jni/x86/libuvc.so",
+    "jni/x86_64/libUVCCamera.so",
+    "jni/x86_64/libuvc.so"
+  ]
+}

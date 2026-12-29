@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 from verify_play_package import (EXPECTED_ABIS, PACKAGE, REQUIRED_EVIDENCE, elf_loads, native_inventory,
-                                 manifest_info, gate_approved, inspect_zip, backup_rule_contents, parse_aapt_backup_tree)
+                                 manifest_info, gate_approved, inspect_zip, backup_rule_contents, parse_aapt_backup_tree, pinned_uvc_bytes)
 from play_draft import API, UPLOAD, PlayError, prepare_internal_draft
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -104,6 +104,13 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_aapt_backup_tree(bad)
 
+    def test_original_native_hashes_and_wrong_held_archive_fail_closed(self):
+        hashes=pinned_uvc_bytes(AAR)
+        self.assertEqual(len(hashes),20)
+        self.assertTrue(all(len(x)==64 for x in hashes.values()))
+        with self.assertRaisesRegex(ValueError,"Pinned held UVC AAR digest mismatch"):
+            pinned_uvc_bytes(AAR,AAR)
+
     def test_synthetic_package_requires_exact_notices_and_no_lab_dex(self):
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)/"fixture.aab"
@@ -119,6 +126,13 @@ class PackageTests(unittest.TestCase):
                 build()
                 result=inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"])
                 self.assertEqual(result["nativeEntries"],20)
+                hashes=pinned_uvc_bytes(AAR)
+                self.assertEqual(inspect_zip(p,"base/",{"notice":b"notice"},inventory,
+                    ["play-ci-lab-sentinel"],hashes)["nativeEntries"],20)
+                wrong=dict(hashes);wrong[next(iter(wrong))]="0"*64
+                with self.assertRaisesRegex(ValueError,"exact selected AAR"):
+                    inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"],wrong)
+
                 build(dex=b"play-ci-lab-sentinel")
                 with self.assertRaisesRegex(ValueError,"leaked"):
                     inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"])

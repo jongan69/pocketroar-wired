@@ -27,6 +27,8 @@ def qualify(package_receipt, candidate_bytes, expected_code, expected_name, sour
     manifest=package_receipt.get("manifest",{})
     require(manifest=={"package":PACKAGE,"versionCode":expected_code,"versionName":expected_name,
                       "label":"PocketRoar Wired","targetSdk":36}, "Wrong exact internal candidate manifest")
+    require(package_receipt.get("nativeCandidateHeld") is not True,
+            "Held native candidate cannot qualify Play internal distribution")
     require(package_receipt.get("unsigned") is True and
             package_receipt.get("storeReadyGateChecked") is False and
             package_receipt.get("releaseGateReady") is False and
