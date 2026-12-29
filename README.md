@@ -11,6 +11,16 @@ Independent of PocketRoar's existing application; unofficial, not affiliated wit
 
 **Status: early engineering alpha.** Sony-to-Kick video playback is verified in a short test, not production certification. See [release gates](docs/RELEASE_GATES.md) for known limitations; no release APK is qualified yet. Physical Sony A6700 → Satechi USB-C hub → Moto G Play (2024) → private Wi-Fi receiver and independently viewed Kick 720p playback have been verified in short tests. Sustained quality, automatic account linking, chat and release qualification are not complete.
 
+## Follow development or request beta information
+
+This repository contains the early verified engineering source. A separately held owner-debug candidate explores DJI UVC 1.5 compatibility, explicitly armed USB camera recovery, optional rear-phone fallback (off by default), portrait chat monitoring, background foreground-service continuity and a compact local sender-health/activity monitor. These changes are **not a public release** and have distinct hardware, runtime and distribution gates. The [owner candidate source](https://github.com/jongan69/pocketroar-wired/tree/held/irl-reconnect-history) and [release-preparation review](docs/LAUNCH_PATH_REVIEW.md) distinguish tested code from actual public distribution.
+
+- [Verified field tests](docs/FIELD_TEST.md) and [hardware requirements](docs/SONY_USB_COMPATIBILITY.md).
+- [Beta information](mailto:jongprofile@gmail.com?subject=PocketRoar%20Wired%20beta%20interest) — share your phone model, camera model and streaming service only. Do not send keys, passwords, private footage or sensitive information. This is not a test invitation or guarantee of availability.
+- [Project privacy policy](https://pages.jongan.com/pocketroar-wired/) and [independent camera integration services](https://pages.jongan.com/services/).
+
+There is no verified public Play Store listing or qualified downloadable public APK. Do not obtain an unofficial build from a third-party mirror. See the [draft product overview](site/overview/index.html); publication is separately reviewed.
+
 ## What this build does
 
 - Uses a stock Sony camera in USB Streaming mode, a USB data cable, and Android USB host permission. No root, nearby network camera, laptop encoder, or vendor cloud is needed in the intended capture path.
@@ -52,6 +62,10 @@ See [automated private qualification](docs/AUTOMATED_QUALIFICATION.md), [verifie
 **Can I livestream in 4K?** Not on the validated USB 2.0 Moto/A6700 path. Sony caps its USB 2.0 streaming mode at 720p, and this build does not upscale.
 
 **Is this a replacement for LiveU-style cellular bonding?** It is an alternative compact camera-to-phone encoder for the verified Wi-Fi path, not a certified multi-modem or bonded cellular system. Those links and sustained thermal behavior need independent testing.
+
+**What happens if a camera disconnects?** Main stops the stream. The separate owner-debug recovery candidate keeps a compatible, explicitly armed encoder alive on a reconnect slate and can optionally use the phone camera. Replacement USB/phone-camera readiness and actual audio routing remain hardware-specific. Do not assume every camera or network outage is covered.
+
+**Does PocketRoar require a subscription?** The intended initial Play model is a one-time paid app, not a subscription or cloud relay. No public price or purchase is verified. Test availability, final pricing and markets depend on the owner-reviewed Play release and regional rules.
 
 **Does it work with TikTok LIVE?** Only eligible accounts can obtain official external encoder credentials; the debug target is not a certified TikTok integration. See the research spike and release gates.
 
