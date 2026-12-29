@@ -101,6 +101,10 @@ final class StreamSession {
     private String getString(int id, Object... args) { return context.getString(id,args); }
     private StreamPolicy.Mode mode() { return activeMode; }
     private void put(String value) { message=value; controls(); }
+    private void event(SessionDiagnostics.Event value) {
+        if(activeBroadcast() && sessionDiagnostics!=null)
+            sessionDiagnostics.event(android.os.SystemClock.elapsedRealtime(),value);
+    }
     private void controls() { owner.changed(view()); }
     private void renderMonitorBadge() { controls(); }
     private void updateReliefControl() { controls(); }
@@ -143,12 +147,12 @@ final class StreamSession {
             } else if(selectedSource.phone()) {
                 source=actualCamera=phoneCamera=new PhoneCameraSource(context,ui,new CameraInputSource.Observer() {
                     public void waiting(String m){if(generation==g)put(m);} public void ready(String m){StreamSession.this.ready(g,m);}
-                    public void lost(String m){if(generation==g)reset(m+" Connect again to restart.");}
+                    public void lost(String m){if(generation==g){event(SessionDiagnostics.Event.SOURCE_LOST);reset(m+" Connect again to restart.");}}
                 },selectedSource,output);
             } else {
                 source=actualCamera=new UsbCameraSource(context,ui,new CameraInputSource.Observer() {
                     public void waiting(String m){if(generation==g)put(m);} public void ready(String m){StreamSession.this.ready(g,m);}
-                    public void lost(String m){if(generation==g)reset(m+" Connect again to restart.");}
+                    public void lost(String m){if(generation==g){event(SessionDiagnostics.Event.SOURCE_LOST);reset(m+" Connect again to restart.");}}
                 });
             }
             RtmpStream s=new RtmpStream(context,checker(g),source,audio); engine=s;
@@ -319,6 +323,7 @@ final class StreamSession {
                 if (state == State.PREVIEW) {
                     ready(g, CameraProfile.forVendor(identity.vendor()).label() + " camera preview ready: " + output.resolutionLabel() + ".");
                 } else if (state == State.PUBLISHING) {
+                    event(SessionDiagnostics.Event.USB_RESTORED);
                     recoveryKeyframe();
                     put("USB camera restored on the same stream; microphone " + recoveryMicrophoneDescription() + ".");
                     controls();
@@ -330,9 +335,11 @@ final class StreamSession {
                     reset("USB camera lost before broadcasting. Connect again to restart."); return;
                 }
                 if (!recover) {
+                    event(SessionDiagnostics.Event.SOURCE_LOST);
                     reset("USB camera disconnected. Stream stopped; reconnect source. Recovery was not enabled."); return;
                 }
                 if (!cameraRecovery.cameraLost(true, android.os.SystemClock.elapsedRealtime())) {
+                    event(SessionDiagnostics.Event.RECOVERY_EXPIRED);
                     reset("Camera recovery timed out. Broadcast stopped."); return;
                 }
                 if(phoneFallbackCoordinator==null && phoneFallbackArmed()) {
@@ -341,6 +348,7 @@ final class StreamSession {
                 }
                 refreshRecoveryMicrophone(true);
                 recoveryKeyframe();
+                event(SessionDiagnostics.Event.USB_RECONNECTING);
                 put("Camera disconnected. Sending reconnecting slate; microphone " + recoveryMicrophoneDescription() + ".");
                 controls();
             }
@@ -354,8 +362,11 @@ final class StreamSession {
                         phoneFallbackCoordinator.retired(fallbackUsbToken,now);
                         fallbackUsbToken=0;fallbackUsbAttachment=null;
                     }
-                    if (permissionDenied) put("USB permission denied. Reconnect the camera to retry."
-                        + (state == State.PUBLISHING && recover ? " Broadcast remains on slate." : ""));
+                    if (permissionDenied) {
+                        event(SessionDiagnostics.Event.USB_PERMISSION_DENIED);
+                        put("USB permission denied. Reconnect the camera to retry."
+                            + (state == State.PUBLISHING && recover ? " Broadcast remains on slate." : ""));
+                    }
                 }
             }
             @Override public void phonePresented(long token) {
@@ -366,6 +377,7 @@ final class StreamSession {
                     if(current())cameraBridge.retirePhone(token); return;
                 }
                 phoneFallbackPresented=true;
+                event(SessionDiagnostics.Event.PHONE_FALLBACK);
                 refreshRecoveryMicrophone(true);recoveryKeyframe();
                 put("Rear phone camera fallback active. Searching for USB; microphone "+recoveryMicrophoneDescription()+".");
             }
@@ -374,12 +386,12 @@ final class StreamSession {
                 long now=android.os.SystemClock.elapsedRealtime();
                 phoneFallbackCoordinator.failed(token,now);
                 if(phoneFallbackCoordinator.retired(token,now)) {
-                    phoneFallbackPresented=false;refreshRecoveryMicrophone(true);
+                    phoneFallbackPresented=false;event(SessionDiagnostics.Event.PHONE_RETIRED);refreshRecoveryMicrophone(true);
                     put("Phone camera closed. Continuing reconnecting slate.");
                 }
             }
             @Override public void failure(String ignored) {
-                if (current()) reset("Camera/slate output failed. Stream stopped safely.");
+                if (current()) {event(SessionDiagnostics.Event.OUTPUT_FAILED);reset("Camera/slate output failed. Stream stopped safely.");}
             }
         };
         return recover ? StableCameraCompositor.experimental(true, ui, observer, output)
@@ -396,6 +408,7 @@ final class StreamSession {
         if (generation != g || bridge == null || recovery == null || engine == null) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (recovery.expired(now)) {
+            event(SessionDiagnostics.Event.RECOVERY_EXPIRED);
             reset(state == State.PREVIEW ? UsbCameraSource.inspect(context) + " No usable frame arrived. Reconnect and retry."
                 : "Camera recovery timed out after 20 minutes. Broadcast stopped."); return;
         }
@@ -464,7 +477,7 @@ final class StreamSession {
                     if(!bridge.retirePhone(d.epoch()))reset("Phone camera could not be retired safely. Broadcast stopped.");
                 } else bridge.showSlate();
             }
-            case STOP_RECOVERY -> reset("Camera recovery timed out or stopped. Broadcast stopped safely.");
+            case STOP_RECOVERY -> { event(SessionDiagnostics.Event.RECOVERY_EXPIRED);reset("Camera recovery timed out or stopped. Broadcast stopped safely."); }
             case NONE -> {}
         }
     }
@@ -496,6 +509,7 @@ final class StreamSession {
         requestedFps = StreamPolicy.FPS;
         sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
         sessionDiagnostics.device(lastDeviceSnapshot);
+        event(SessionDiagnostics.Event.CONNECT_REQUESTED);
         controller = mode() == StreamPolicy.Mode.LAB && labAdaptive
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         // Normal video-only policy is also eligible on an explicitly selected private
@@ -506,7 +520,7 @@ final class StreamSession {
         controls();
         try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
         ui.postDelayed(() -> {
-            if (generation == g && state == State.CONNECTING) reset("No ingest confirmation. Stream stopped.");
+            if (generation == g && state == State.CONNECTING) {event(SessionDiagnostics.Event.INGEST_TIMEOUT);reset("No ingest confirmation. Stream stopped.");}
         }, 12_000);
     }
 
@@ -517,6 +531,7 @@ final class StreamSession {
                 ui.post(() -> {
                     if (g != generation || state != State.CONNECTING) return;
                     state = State.PUBLISHING;
+                    event(SessionDiagnostics.Event.INGEST_CONNECTED);
                     liveHealth.connected(android.os.SystemClock.elapsedRealtime());
                     refreshRecoveryMicrophone(true);
                     // The encoder may have started before RTMP publish acceptance. Ask for
@@ -533,7 +548,7 @@ final class StreamSession {
                 });
             }
             @Override public void onConnectionFailed(String ignored) {
-                ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
+                ui.post(() -> { if (g == generation) {event(SessionDiagnostics.Event.INGEST_FAILED);reset("Ingest connection failed or dropped. No automatic restart.");} });
             }
             @Override public void onNewBitrate(long bitrate) {
                 final long sampleAt = android.os.SystemClock.elapsedRealtime();
@@ -594,10 +609,10 @@ final class StreamSession {
                 });
             }
             @Override public void onDisconnect() {
-                ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
+                ui.post(() -> { if (g == generation) {event(SessionDiagnostics.Event.INGEST_DISCONNECTED);reset("Ingest disconnected. No automatic restart.");} });
             }
             @Override public void onAuthError() {
-                ui.post(() -> { if (g == generation) reset("Ingest rejected access. Check the server URL and stream key."); });
+                ui.post(() -> { if (g == generation) {event(SessionDiagnostics.Event.INGEST_REJECTED);reset("Ingest rejected access. Check the server URL and stream key.");} });
             }
             @Override public void onAuthSuccess() {}
         };
@@ -620,9 +635,10 @@ final class StreamSession {
         }
         updateReliefControl();
         if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
-        if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
+        if (now - lastVideoAt > 7000) {event(SessionDiagnostics.Event.VIDEO_TIMEOUT); reset("No video packets for seven seconds. Stream stopped safely."); return; }
         if (sent > 0 && !everSent) {
             everSent = true;
+            event(SessionDiagnostics.Event.FIRST_VIDEO_SENT);
             renderMonitorBadge();
             if (cameraRecovery == null || !cameraRecovery.holding())
                 put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
