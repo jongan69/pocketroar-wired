@@ -1,5 +1,5 @@
 # Home/background broadcast qualification (private synthetic test)
- 
+
 Status: **source-only regression harness**, not a claimed passing device run.
 Use the matching integrated debug app and instrumentation APK pair and an explicitly
 authorized idle test device only. Do not run this on an active stream, install
