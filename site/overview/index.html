@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="PocketRoar Wired is an early Android IRL streaming encoder for compatible USB cameras. See verified Sony-to-Kick testing, project source, and beta information.">
+<title>PocketRoar Wired — camera-first Android IRL streaming</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1014;--panel:#141d24;--fg:#edf4f5;--dim:#afc0c4;--accent:#8aebd0;--line:#293a41}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main,footer{max-width:980px;margin:auto;padding:0 24px}header{padding:30px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:15px}a{color:var(--accent);text-underline-offset:3px}a:focus-visible{outline:3px solid var(--accent);outline-offset:5px;border-radius:3px}.brand{font-weight:800;letter-spacing:-.03em}.badge{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.13em;color:var(--accent)}.hero{padding:60px 0 35px}.eyebrow{color:var(--accent);font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:.75rem}h1{font-size:clamp(2.5rem,6vw,4.6rem);line-height:1.04;letter-spacing:-.065em;margin:.35em 0 .4em;max-width:840px}h2{font-size:1.25rem;letter-spacing:-.025em;margin:0 0 .4em}p{color:var(--dim);max-width:68ch}.lead{font-size:1.15rem}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0}.button{display:inline-block;text-decoration:none;color:var(--bg);background:var(--accent);padding:12px 20px;border-radius:8px;font-weight:800}.button.alt{color:var(--fg);background:transparent;border:1px solid var(--line)}.proof{padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--panel);margin:0 0 26px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;padding:0 0 24px}.card{border:1px solid var(--line);padding:20px;border-radius:12px;background:var(--panel)}.card p{margin:0}.label{font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:8px}.note{border-left:3px solid var(--accent);padding:3px 18px;margin:20px 0 40px}footer{border-top:1px solid var(--line);padding-top:22px;padding-bottom:32px;font-size:.85rem;color:var(--dim)}footer a{margin-right:18px}
+</style>
+</head>
+<body>
+<main>
+<header><span class="brand">PocketRoar Wired</span><span class="badge">Engineering alpha</span></header>
+<section class="hero" aria-labelledby="heading">
+<div class="eyebrow">Camera → Phone → Ingest</div>
+<h1 id="heading">Take your camera. Leave the laptop.</h1>
+<p class="lead">A local-first Android IRL livestream encoder for compatible USB cameras. Connect the camera you already own and send hardware-encoded video directly from your handset using an official secure stream endpoint.</p>
+<div class="controls">
+<a class="button" href="https://github.com/jongan69/pocketroar-wired">View the source</a>
+<a class="button alt" href="mailto:jongprofile@gmail.com?subject=PocketRoar%20Wired%20beta%20interest">Request beta information</a>
+</div>
+<p>Early software under development. No public store download, purchase, beta invitation or device compatibility guarantee is available through this page.</p>
+</section>
+<section class="proof" aria-label="Verified field evidence">
+<div class="label">Verified short field test</div>
+<h2>Sony A6700 → USB hub → Moto G Play (2024) → Kick</h2>
+<p>Independent remote video playback at 720p was observed in a short owner-started Wi-Fi test. See the <a href="https://github.com/jongan69/pocketroar-wired/blob/main/docs/FIELD_TEST.md">field-test record</a> for the setup and limitations. Neither prolonged mobile-network endurance nor professional broadcast reliability is certified.</p>
+</section>
+<section class="grid" aria-label="Project capabilities">
+<div class="card"><div class="label">Verified path</div><h2>Wired camera input</h2><p>USB host permission and a compatible camera; the verified Moto setup uses an OTG hub. Root is not required by the intended capture method.</p></div>
+<div class="card"><div class="label">Development</div><h2>Camera-first studio</h2><p>Owner engineering builds explore camera hot-swap, optional rear-phone fallback, compact portrait monitoring and local sender health. These are not a public release promise.</p></div>
+<div class="card"><div class="label">No cloud encoder</div><h2>Direct broadcast</h2><p>Hardware H.264/AAC and secure ingest credentials from your platform. No PocketRoar account, mandatory cloud relay, or cellular bonding claim.</p></div>
+</section>
+<section class="note"><h2>Before using an engineering build</h2><p>Check the supported hardware and documented test gates. A working camera preview is not proof of independent viewer playback. Do not submit stream keys, credentials, private footage or personal identifiers when contacting the project.</p><p>Development status and current limitations are in the <a href="https://github.com/jongan69/pocketroar-wired/blob/main/docs/RELEASE_GATES.md">release gates</a>. For a separate, scoped mobile camera integration diagnostic, see the developer's <a href="https://pages.jongan.com/services/">engineering services</a>.</p></section>
+</main>
+<footer><a href="https://pages.jongan.com/pocketroar-wired/">Privacy policy</a><a href="https://github.com/jongan69/pocketroar-wired">GitHub</a><span>Independent project. Not affiliated with the camera or streaming-platform providers.</span></footer>
+</body>
+</html>
