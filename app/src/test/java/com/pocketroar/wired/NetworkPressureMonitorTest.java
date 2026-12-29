@@ -21,7 +21,7 @@ public final class NetworkPressureMonitorTest {
 
     @Test public void sustainedQueueRequiresFreshRepeatedEvidenceAndSingleExplicitLowerRequest(){
         NetworkPressureMonitor m=new NetworkPressureMonitor();
-        sample(m,0,0,0,0);sample(m,4000,0,0,0);
+        sample(m,0,0,0,0);sample(m,2000,0,0,0);sample(m,4000,0,0,0);
         assertEquals(NetworkPressureMonitor.Status.CLEAR,sample(m,5000,BAD,0,0));
         assertEquals(NetworkPressureMonitor.Status.CLEAR,m.observe(7000,5000,BAD,TARGET,0,0));
         assertEquals(NetworkPressureMonitor.Status.CONGESTED,sample(m,7100,BAD,0,0));
@@ -30,7 +30,7 @@ public final class NetworkPressureMonitorTest {
         assertEquals(2_600_000,m.lowerTarget(7100,TARGET)); // no automatic mutation
         m.requested(7100);
         assertEquals(0,m.lowerTarget(7101,2_600_000));
-        sample(m,12099,BAD,0,0);
+        sample(m,9000,BAD,0,0);sample(m,11000,BAD,0,0);sample(m,12099,BAD,0,0);
         assertEquals(0,m.lowerTarget(12099,2_600_000));
         sample(m,12100,BAD,0,0);
         assertEquals(1_900_000,m.lowerTarget(12100,2_600_000));
@@ -67,6 +67,36 @@ public final class NetworkPressureMonitorTest {
         assertEquals(0,m.lowerTarget(7000,TARGET));
     }
 
+    @Test public void separatedQueueSamplesDoNotProveContinuousCongestion(){
+        NetworkPressureMonitor m=new NetworkPressureMonitor();
+        sample(m,0,BAD,0,0);
+        assertEquals(NetworkPressureMonitor.Status.UNKNOWN,sample(m,10_000,BAD,0,0));
+        assertEquals(0,m.lowerTarget(10_000,TARGET));
+        assertEquals(NetworkPressureMonitor.Status.CONGESTED,sample(m,12_000,BAD,0,0));
+        assertEquals(2_600_000,m.lowerTarget(12_000,TARGET));
+    }
+
+    @Test public void separatedCleanSamplesDoNotProveRecoveryAfterPause(){
+        NetworkPressureMonitor m=new NetworkPressureMonitor();
+        sample(m,0,BAD,0,0);sample(m,2000,BAD,0,0);
+        assertEquals(NetworkPressureMonitor.Status.CONGESTED,sample(m,3000,0,0,0));
+        assertEquals(NetworkPressureMonitor.Status.UNKNOWN,sample(m,13_000,0,0,0));
+        assertEquals(NetworkPressureMonitor.Status.UNKNOWN,sample(m,15_000,0,0,0));
+        assertEquals(NetworkPressureMonitor.Status.CLEAR,sample(m,17_000,0,0,0));
+    }
+
+    @Test public void delayedQueueReportCannotInflateCleanWindow(){
+        NetworkPressureMonitor m=new NetworkPressureMonitor();
+        sample(m,0,0,0,0);
+        assertEquals(NetworkPressureMonitor.Status.UNKNOWN,m.observe(5_000,2_000,0,TARGET,0,0));
+        assertEquals(NetworkPressureMonitor.Status.CLEAR,m.observe(6_000,4_000,0,TARGET,0,0));
+    }
+    @Test public void freshAudioLossRemainsImmediatelyVisibleAfterTelemetryGap(){
+        NetworkPressureMonitor m=new NetworkPressureMonitor();
+        sample(m,0,0,0,0);
+        assertEquals(NetworkPressureMonitor.Status.AUDIO_DROPS,sample(m,10_000,0,0,1));
+        assertEquals(2_600_000,m.lowerTarget(10_000,TARGET));
+    }
     @Test public void invalidQueueKeepsAudioWarningButDoesNotAuthorizeBitrateChange(){
         NetworkPressureMonitor m=new NetworkPressureMonitor();
         sample(m,0,0,0,0);
@@ -78,7 +108,7 @@ public final class NetworkPressureMonitorTest {
 
     @Test public void transientSingleVideoDropDoesNotMisrepresentOngoingCongestion(){
         NetworkPressureMonitor m=new NetworkPressureMonitor();
-        sample(m,0,0,0,0);sample(m,4000,0,0,0);
+        sample(m,0,0,0,0);sample(m,2000,0,0,0);sample(m,4000,0,0,0);
         assertEquals(NetworkPressureMonitor.Status.CLEAR,sample(m,5000,0,1,0));
         assertEquals(NetworkPressureMonitor.Status.CLEAR,sample(m,6000,0,1,0));
         assertEquals(0,m.lowerTarget(6000,TARGET));

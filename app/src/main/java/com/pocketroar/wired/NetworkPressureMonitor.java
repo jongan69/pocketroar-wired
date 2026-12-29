@@ -42,6 +42,13 @@ final class NetworkPressureMonitor {
             return status;
         }
         boolean newQueueSample = statsAt > lastFresh;
+        // Two isolated reports do not establish continuous pressure or recovery.
+        // After a telemetry pause, rebuild the sustained queue evidence from
+        // this sample; freshly observed packet loss still has its own hold.
+        if (lastFresh >= 0 && statsAt - lastFresh > STATS_MAX_AGE_MS) {
+            badSince=cleanSince=-1;
+            status=Status.UNKNOWN;
+        }
         lastFresh=statsAt;
         // Never transform one repeated queue snapshot into sustained pressure
         // or recovery. New packet-drop deltas are independent evidence.
@@ -52,17 +59,17 @@ final class NetworkPressureMonitor {
         boolean bad=queueBytes>=high||videoDropped||audioDropped;
         boolean clean=queueBytes<high/4&&!videoDropped&&!audioDropped;
         if(bad){
-            cleanSince=-1;if(badSince<0)badSince=now;
+            cleanSince=-1;if(badSince<0)badSince=statsAt;
         }else if(clean){
-            badSince=-1;if(cleanSince<0)cleanSince=now;
+            badSince=-1;if(cleanSince<0)cleanSince=statsAt;
         }else{
             badSince=cleanSince=-1;
         }
         if(lastAudioLoss>=0&&!elapsed(now,lastAudioLoss,AUDIO_HOLD_MS)){
             status=Status.AUDIO_DROPS;
-        }else if(elapsed(now,badSince,BAD_FOR_MS)){
+        }else if(elapsed(statsAt,badSince,BAD_FOR_MS)){
             status=Status.CONGESTED;
-        }else if(elapsed(now,cleanSince,RECOVER_FOR_MS)){
+        }else if(elapsed(statsAt,cleanSince,RECOVER_FOR_MS)){
             status=Status.CLEAR;
         }else if(status==Status.UNKNOWN&&clean){
             // First valid low queue observation is not enough to imply clear.
