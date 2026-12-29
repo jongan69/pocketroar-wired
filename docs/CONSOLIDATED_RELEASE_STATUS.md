@@ -47,3 +47,22 @@ On authorized, idle equipment and a private receiver with independent capture:
    all applicable gates pass.
 
 See [paid launch path](LAUNCH_PATH_REVIEW.md) and [release gates](RELEASE_GATES.md).
+
+### Chat-dock load recovery (source candidate)
+
+The signed-out dock is deliberately noninteractive: touch consumption prevents
+login, composer and link navigation; this is not scroll or chat-posting
+qualification. The existing visible-only workspace reserves its preview
+geometry while streaming and tears the dock down on Stop/background without
+owning the publisher. A genuine main-document transport failure previously
+left chat unavailable indefinitely until manual Reload. The candidate retries
+only transient DNS/connection/I/O/timeout or HTTP408/5xx failures, after 3s
+and 10s, with at most two retries per visible channel/reload session. It
+cancels queued timers when hidden, channel changed or the dock disposed,
+rejects stale WebView callbacks, and explicitly does not retry access,
+authentication, TLS, rate limits or blocked navigation. Loading a document
+never proves message delivery. A silent WebSocket interruption, provider
+consent page or real channel scroll/read responsiveness cannot be established
+from these callbacks and remain physical/provider qualification. No page
+scraping, fake message freshness, extra dependencies or changes to
+camera/stream/session lifecycle are introduced.

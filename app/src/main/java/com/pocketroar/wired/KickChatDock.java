@@ -32,7 +32,9 @@ final class KickChatDock extends LinearLayout {
     private final TextView channelLabel, status;
     private final FrameLayout content;
     private final Button reload;
-    private WebView web;
+    private WebView web, failedView;
+    private final KickChatLoadRecovery recovery = new KickChatLoadRecovery();
+    private Runnable retryTask, timeoutTask;
     private String channel = "";
     private boolean enabled, loading;
 
@@ -114,8 +116,13 @@ final class KickChatDock extends LinearLayout {
         content.addView(empty,new FrameLayout.LayoutParams(-1,-1));
     }
 
-    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private void restart() {
+        recovery.reset();
+        open();
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
+    private void open() {
         dispose();
         reload.setEnabled(enabled && !channel.isEmpty());
         if (!enabled) return;
@@ -173,8 +180,10 @@ final class KickChatDock extends LinearLayout {
             });
             next.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    return !active(view) || !request.isForMainFrame() ||
-                        !KickChatPolicy.permitsNavigation(request.getUrl().toString(), selected);
+                    if (!active(view) || !request.isForMainFrame()) return true;
+                    if (KickChatPolicy.permitsNavigation(request.getUrl().toString(), selected)) return false;
+                    failed(view,KickChatLoadRecovery.Failure.BLOCKED);
+                    return true;
                 }
                 @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     String url = request.getUrl().toString();
@@ -184,41 +193,49 @@ final class KickChatDock extends LinearLayout {
                     return null;
                 }
                 @Override public void onPageStarted(WebView view,String url,Bitmap icon) {
-                    if (active(view) && !KickChatPolicy.permitsNavigation(url,selected)) failed(view);
+                    if (active(view) && !KickChatPolicy.permitsNavigation(url,selected)) failed(view,KickChatLoadRecovery.Failure.BLOCKED);
                 }
                 @Override public void onPageFinished(WebView view,String url) {
                     if (active(view) && KickChatPolicy.permitsNavigation(url,selected)) {
                         loading = false;
-                        status.setText("Public chat · read only");
+                        cancelTimeout();
+                        status.setText(R.string.chat_dock_loaded_unverified);
                     }
                 }
                 @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error) {
-                    if (request.isForMainFrame()) failed(view);
+                    if (request.isForMainFrame()) {
+                        int code = error.getErrorCode();
+                        boolean transientFailure = code == ERROR_HOST_LOOKUP || code == ERROR_CONNECT ||
+                            code == ERROR_TIMEOUT || code == ERROR_IO;
+                        failed(view, transientFailure ? KickChatLoadRecovery.Failure.TRANSIENT :
+                            KickChatLoadRecovery.Failure.UNAVAILABLE);
+                    }
                 }
                 @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse error) {
-                    if (request.isForMainFrame()) failed(view);
+                    if (request.isForMainFrame()) failed(view,KickChatLoadRecovery.http(error.getStatusCode()));
                 }
                 @Override public void onReceivedHttpAuthRequest(WebView view,android.webkit.HttpAuthHandler handler,String host,String realm) {
-                    handler.cancel(); failed(view);
+                    handler.cancel(); failed(view,KickChatLoadRecovery.Failure.BLOCKED);
                 }
                 @Override public void onReceivedClientCertRequest(WebView view,android.webkit.ClientCertRequest request) {
-                    request.cancel(); failed(view);
+                    request.cancel(); failed(view,KickChatLoadRecovery.Failure.BLOCKED);
                 }
                 @Override public void onReceivedSslError(WebView view,SslErrorHandler handler,SslError error) {
-                    handler.cancel(); failed(view);
+                    handler.cancel(); failed(view,KickChatLoadRecovery.Failure.BLOCKED);
                 }
                 @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail) {
-                    if (active(view)) failed(view); return true;
+                    if (active(view)) failed(view,KickChatLoadRecovery.Failure.UNAVAILABLE); return true;
                 }
             });
             content.removeAllViews();
             content.addView(next,new FrameLayout.LayoutParams(-1,-1));
             loading = true;
             status.setText("Opening public chat…");
+            timeoutTask = () -> {
+                if (active(next) && loading) failed(next,KickChatLoadRecovery.Failure.TRANSIENT);
+            };
+            postDelayed(timeoutTask,20_000L);
             next.loadUrl(KickChatPolicy.dock(selected).toString());
-            postDelayed(() -> {
-                if (active(next) && loading) failed(next);
-            },20_000L);
         } catch (RuntimeException failure) {
             dispose();
             status.setText("Chat unavailable · use Reload");
@@ -226,22 +243,46 @@ final class KickChatDock extends LinearLayout {
         }
     }
 
-    private boolean active(WebView view) { return enabled && web == view; }
+    private boolean active(WebView view) { return enabled && web == view && failedView != view; }
 
-    private void failed(WebView view) {
+    private void failed(WebView view, KickChatLoadRecovery.Failure reason) {
         if (!active(view)) return;
-        // Android may still be dispatching this callback. Dispose only that exact view.
+        // Fence immediately; onPageFinished may arrive after an error but before
+        // this posted disposal. Never mark a failed document as loaded.
+        failedView = view;
+        cancelTimeout();
         post(() -> {
-            if (!active(view)) return;
+            if (!enabled || web != view || failedView != view) return;
             dispose();
-            status.setText("Chat unavailable · use Reload");
-            showPlaceholder("Can't open chat", "Check your connection. Your camera and stream are unaffected.");
+            long delay = recovery.nextDelay(reason);
+            if (delay > 0) {
+                status.setText(getContext().getString(R.string.chat_retry_in, delay / 1000));
+                showPlaceholder(getContext().getString(R.string.chat_reconnecting), getContext().getString(R.string.chat_stream_unaffected));
+                retryTask = () -> {
+                    retryTask = null;
+                    if (enabled && web == null && !channel.isEmpty()) open();
+                };
+                postDelayed(retryTask, delay);
+            } else {
+                status.setText(reason == KickChatLoadRecovery.Failure.BLOCKED
+                    ? R.string.chat_access_restricted : R.string.chat_unavailable);
+                showPlaceholder(getContext().getString(R.string.chat_cant_open), getContext().getString(R.string.chat_check_connection));
+            }
         });
     }
 
+    private void cancelTimeout() {
+        if (timeoutTask != null) removeCallbacks(timeoutTask);
+        timeoutTask = null;
+    }
+
     private void dispose() {
+        cancelTimeout();
+        if (retryTask != null) removeCallbacks(retryTask);
+        retryTask = null;
         WebView old = web;
         web = null;
+        failedView = null;
         loading = false;
         if (old == null) return;
         content.removeView(old);

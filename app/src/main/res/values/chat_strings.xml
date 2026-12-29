@@ -1,0 +1,10 @@
+<resources>
+    <string name="chat_dock_loaded_unverified">Public dock loaded · messages unverified</string>
+    <string name="chat_retry_in">Chat unavailable · retrying in %1$d s</string>
+    <string name="chat_reconnecting">Reconnecting chat</string>
+    <string name="chat_stream_unaffected">Your camera and stream are unaffected.</string>
+    <string name="chat_access_restricted">Chat access restricted · Reload manually</string>
+    <string name="chat_unavailable">Chat unavailable · use Reload</string>
+    <string name="chat_cant_open">Can’t open chat</string>
+    <string name="chat_check_connection">Check your connection or channel. Your stream is unaffected.</string>
+</resources>
