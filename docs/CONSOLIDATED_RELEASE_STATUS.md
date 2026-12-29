@@ -66,3 +66,18 @@ consent page or real channel scroll/read responsiveness cannot be established
 from these callbacks and remain physical/provider qualification. No page
 scraping, fake message freshness, extra dependencies or changes to
 camera/stream/session lifecycle are introduced.
+
+### Sender video freshness (source candidate)
+
+The green SENDING badge previously latched after the first local sent-video
+counter increase and stayed green even when no new video packets appeared
+for up to the existing seven-second stop watchdog. The badge now uses the
+same monotonic last-video-progress evidence already observed by that
+watchdog: prior video is green only while its local progress is under three
+seconds old. After that the amber NO RECENT VIDEO badge takes priority,
+including while the camera reconnects or presents an optional fallback.
+A later fresh counter increase restores ordinary status, subject to the
+existing source/network warnings. Startup remains an amber ingest-ready
+state. This is local sender evidence, not remote playback, and no stream
+restart, watchdog threshold, ABR, camera or encoder behavior is changed.
+Actual physical receiver and stall/recovery behavior remain unverified.

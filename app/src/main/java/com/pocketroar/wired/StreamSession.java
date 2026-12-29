@@ -27,9 +27,9 @@ final class StreamSession {
     enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
     record View(State state,int generation,boolean active,StreamPolicy.Output output,
                 boolean synthetic,boolean recover,boolean cameraHolding,boolean phoneFallbackActive,NetworkPressureMonitor.Status pressure,
-                boolean everSent,boolean micAvailable,boolean micMuted,int reliefTarget,
+                LiveHealth.VideoStatus videoStatus,boolean micAvailable,boolean micMuted,int reliefTarget,
                 String message,String metrics,String monitorSummary,String diagnostic,StreamPolicy.Mode activeMode) {
-        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,false,false,false,0,"","","",null,null); }
+        static View idle() { return new View(State.IDLE,0,false,null,false,false,false,false,NetworkPressureMonitor.Status.UNKNOWN,LiveHealth.VideoStatus.WAITING,false,false,0,"","","",null,null); }
     }
     record Config(StreamSourceChoice source, boolean synthetic, boolean recover, boolean phoneFallback, StreamPolicy.Output output,
                   int bitrate, Bitmap graphic) {}
@@ -72,10 +72,12 @@ final class StreamSession {
     private String monitorSummary="";
     StreamSession(Context context, Owner owner) { this.context=context; this.owner=owner; }
     View view() {
+        long now=android.os.SystemClock.elapsedRealtime();
         return new View(state,generation,engine!=null,activeOutput,activeSynthetic,activeRecoveryOptIn,
             cameraRecovery!=null && cameraRecovery.holding(),phoneFallbackPresented,networkPressure==null ? NetworkPressureMonitor.Status.UNKNOWN : networkPressure.status(),
-            everSent,recoveryMic!=null,recoveryMic!=null && recoveryMic.isMuted(),reliefTarget(),message,metrics,monitorSummary,
-            sessionDiagnostics==null ? null : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime()),activeMode);
+            state==State.PUBLISHING ? LiveHealth.videoStatus(everSent,lastVideoAt,now) : LiveHealth.VideoStatus.WAITING,
+            recoveryMic!=null,recoveryMic!=null && recoveryMic.isMuted(),reliefTarget(),message,metrics,monitorSummary,
+            sessionDiagnostics==null ? null : sessionDiagnostics.describe(now),activeMode);
     }
     void device(DeviceReadiness.Snapshot snapshot) { lastDeviceSnapshot=snapshot; if(sessionDiagnostics!=null)sessionDiagnostics.device(snapshot); }
     void visible(boolean value){visible=value;if(phoneFallbackPermit!=null)phoneFallbackPermit.visible(value);}

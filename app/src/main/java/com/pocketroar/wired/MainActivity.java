@@ -795,7 +795,9 @@ public final class MainActivity extends ComponentActivity {
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (sessionView.phoneFallbackActive())
+                if (sessionView.videoStatus() == LiveHealth.VideoStatus.STALE)
+                    studio.pill(monitorBadge,getString(R.string.network_badge_video_stale),AMBER,AMBER_SHADE);
+                else if (sessionView.phoneFallbackActive())
                     studio.pill(monitorBadge, "PHONE FALLBACK", AMBER, AMBER_SHADE);
                 else if (sessionView.cameraHolding())
                     studio.pill(monitorBadge, "CAMERA RECONNECT", AMBER, AMBER_SHADE);
@@ -803,7 +805,7 @@ public final class MainActivity extends ComponentActivity {
                     studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
                 else if (sessionView.pressure() == NetworkPressureMonitor.Status.CONGESTED)
                     studio.pill(monitorBadge,getString(R.string.network_badge_pressure),AMBER,AMBER_SHADE);
-                else if (sessionView.everSent()) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
+                else if (sessionView.videoStatus() == LiveHealth.VideoStatus.RECENT) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
                 else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
             }
             case STOPPED -> studio.pill(monitorBadge, "STOPPED", SECONDARY, CONTROL);

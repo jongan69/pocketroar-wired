@@ -3,6 +3,7 @@
     <string name="network_reduce_video_bitrate">Reduce video bitrate</string>
     <string name="network_reduce_to">Request %1$d kb/s video</string>
     <string name="network_badge_audio_drops">AUDIO DROPS</string>
+    <string name="network_badge_video_stale">NO RECENT VIDEO</string>
     <string name="network_badge_pressure">LINK PRESSURE</string>
     <string name="network_status_unknown">Sender metrics unavailable or settling</string>
     <string name="network_status_clear">Sender queue clear</string>

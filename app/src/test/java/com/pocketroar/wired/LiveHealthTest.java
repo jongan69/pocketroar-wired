@@ -4,6 +4,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LiveHealthTest {
+    @Test public void priorSendingDoesNotStayGreenUntilTheWatchdogStops() {
+        assertEquals(LiveHealth.VideoStatus.WAITING,LiveHealth.videoStatus(false,1000,1000));
+        assertEquals(LiveHealth.VideoStatus.RECENT,LiveHealth.videoStatus(true,1000,3999));
+        assertEquals(LiveHealth.VideoStatus.STALE,LiveHealth.videoStatus(true,1000,4000));
+        assertEquals(LiveHealth.VideoStatus.STALE,LiveHealth.videoStatus(true,1000,8000));
+        assertEquals(LiveHealth.VideoStatus.RECENT,LiveHealth.videoStatus(true,8100,8100));
+        assertEquals(LiveHealth.VideoStatus.WAITING,LiveHealth.videoStatus(false,8100,9000));
+    }
+
+    @Test public void invalidTimeNeverClaimsRecentVideo() {
+        assertEquals(LiveHealth.VideoStatus.STALE,LiveHealth.videoStatus(true,-1,1000));
+        assertEquals(LiveHealth.VideoStatus.STALE,LiveHealth.videoStatus(true,2000,1000));
+    }
+
     @Test public void noSampleDoesNotClaimZeroUpload() {
         LiveHealth h=new LiveHealth(); h.connected(1000);
         assertEquals(-1,h.currentUpload(1000));

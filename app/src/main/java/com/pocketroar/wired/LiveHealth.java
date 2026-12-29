@@ -5,6 +5,17 @@ import java.util.Locale;
 /** Local sender telemetry only: not a viewer/playback or actual microphone-route claim. */
 final class LiveHealth {
     static final long MAX_UPLOAD_AGE_MS = 5_000;
+    // Sampled once per second; distinguish a short missed poll from a local
+    // sender stall before the existing seven-second safety watchdog stops.
+    static final long MAX_VIDEO_PROGRESS_AGE_MS = 3_000;
+    enum VideoStatus { WAITING, RECENT, STALE }
+
+    static VideoStatus videoStatus(boolean everSent,long lastProgressAt,long now) {
+        if (!everSent) return VideoStatus.WAITING;
+        if (lastProgressAt < 0 || now < lastProgressAt ||
+            now - lastProgressAt >= MAX_VIDEO_PROGRESS_AGE_MS) return VideoStatus.STALE;
+        return VideoStatus.RECENT;
+    }
     enum Microphone { USB_PREFERRED, PHONE_PREFERRED, ANDROID_DEFAULT, MUTED, UNKNOWN }
     private long connectedAt = -1, uploadAt = -1, uploadBps = -1;
 
