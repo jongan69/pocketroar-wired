@@ -107,11 +107,119 @@ def manifest_info(xml):
                          "android.permission.WRITE_EXTERNAL_STORAGE","android.permission.QUERY_ALL_PACKAGES"}, "Unexpected high-risk manifest permission")
     require({"android.permission.INTERNET","android.permission.CAMERA","android.permission.RECORD_AUDIO"} <= perms,
             "Required camera/stream permissions changed")
-    require(any(x.get(ANDROID + "name") == "android.hardware.usb.host" and x.get(ANDROID + "required") == "true" for x in m.findall("uses-feature")), "USB host requirement missing")
+    # Phone-only and compatible USB capture are distinct, explicitly selected paths.
+    # Neither presence of physical hardware nor supported source is inferred from
+    # install eligibility. Exact requirements prevent Play silently filtering
+    # eligible phone-only or USB-only handsets.
+    require(a.get(ANDROID + "fullBackupContent") == "@xml/no_backup_legacy" and
+            a.get(ANDROID + "dataExtractionRules") == "@xml/no_backup_rules",
+            "Explicit cloud and device-transfer exclusions required")
+    optional_capture = {
+        "android.hardware.usb.host", "android.hardware.camera.any",
+        "android.hardware.camera", "android.hardware.camera.autofocus",
+    }
+    named_features = [x for x in m.findall("uses-feature") if x.get(ANDROID + "name")]
+    require(len(named_features) == len(optional_capture) and
+            {x.get(ANDROID + "name") for x in named_features} == optional_capture and
+            all(x.get(ANDROID + "required") == "false" for x in named_features),
+            "Dual-source optional capture feature contract changed")
+    graphics = [x for x in m.findall("uses-feature") if not x.get(ANDROID + "name")]
+    require(len(graphics) == 1 and graphics[0].get(ANDROID + "required") == "true" and
+            graphics[0].get(ANDROID + "glEsVersion") in {"0x00020000", "0x20000", "131072"},
+            "OpenGL ES 2 capture requirement changed")
+    exact_permissions = {"android.permission." + name for name in (
+        "INTERNET", "CAMERA", "RECORD_AUDIO", "ACCESS_NETWORK_STATE", "WAKE_LOCK",
+        "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "FOREGROUND_SERVICE_CAMERA", "FOREGROUND_SERVICE_MICROPHONE", "POST_NOTIFICATIONS",
+    )} | {PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+    permission_nodes = [x for x in m if x.tag.startswith("uses-permission")]
+    require(len(permission_nodes) == len(exact_permissions) and all(x.tag == "uses-permission" for x in permission_nodes)
+            and perms == exact_permissions, "Release permission allowlist changed")
+    custom_permissions = m.findall("permission")
+    require(len(custom_permissions) == 1 and
+            custom_permissions[0].get(ANDROID + "name") == PACKAGE + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" and
+            custom_permissions[0].get(ANDROID + "protectionLevel") in {"signature", "0x2", "0x00000002", "2"},
+            "Local receiver signature permission changed")
+    services = a.findall("service")
+    require(len(services) == 1, "Unexpected release service inventory")
+    service = services[0]
+    require(service.get(ANDROID + "name") in {".StreamForegroundService", PACKAGE + ".StreamForegroundService"} and
+            service.get(ANDROID + "exported") == "false" and service.get(ANDROID + "enabled", "true") == "true" and
+            service.get(ANDROID + "stopWithTask") == "true" and not service.findall("intent-filter"),
+            "Stream service must be private, task-stoppable and have no external entry filter")
+    # ServiceInfo's standard connected device (0x10), camera (0x40) and mic
+    # (0x80) flags; bundletool may show the names or their exact bitmask.
+    types = service.get(ANDROID + "foregroundServiceType", "")
+    named_types = types.split("|")
+    require((len(named_types) == 3 and set(named_types) == {"connectedDevice", "camera", "microphone"}) or
+            types.lower() in {"0xd0", "0x000000d0", "208"},
+            "Exact connected-device/camera/microphone foreground service types required")
     code = m.get(ANDROID + "versionCode", "")
     require(code.isdecimal() and int(code)>0, "Invalid release version code")
     return {"package": PACKAGE, "versionCode": int(code), "versionName": m.get(ANDROID + "versionName", ""),
             "label": a.get(ANDROID + "label", ""), "targetSdk": 36}
+
+NO_BACKUP_DOMAINS = {"root", "file", "database", "sharedpref", "external",
+                     "device_root", "device_file", "device_database", "device_sharedpref"}
+
+def backup_rule_contents(legacy_xml, modern_xml):
+    def exclusions(node):
+        return len(list(node)) == len(NO_BACKUP_DOMAINS) and all(
+            child.tag == "exclude" and child.get("path") == "." and
+            set(child.attrib) == {"domain", "path"} and not list(child)
+            for child in node
+        ) and {child.get("domain") for child in node} == NO_BACKUP_DOMAINS
+    legacy = ET.fromstring(legacy_xml)
+    modern = ET.fromstring(modern_xml)
+    require(legacy.tag == "full-backup-content" and not legacy.attrib and exclusions(legacy), "Legacy backup must exclude all data domains")
+    require(modern.tag == "data-extraction-rules" and not modern.attrib and [c.tag for c in modern] == ["cloud-backup", "device-transfer"] and
+            modern[0].attrib == {"disableIfNoEncryptionCapabilities": "true"} and not modern[1].attrib and
+            exclusions(modern[0]) and exclusions(modern[1]), "Cloud/device transfer must explicitly exclude all data domains")
+
+def parse_aapt_backup_tree(text):
+    """Decode aapt2's restricted backup XML tree; unexpected constructs fail."""
+    stack = []
+    root = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        elem = re.fullmatch(r"( *)E: ([a-z-]+) \(line=\d+\)", line)
+        attr = re.fullmatch(r'( *)A: ([A-Za-z]+)=(?:"([a-z_.]+)" \(Raw: "\3"\)|(true|false))', line)
+        if elem:
+            indent=len(elem.group(1))
+            node=ET.Element(elem.group(2))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            if stack:
+                stack[-1][1].append(node)
+            else:
+                require(root is None, "Unexpected additional backup XML root")
+                root=node
+            stack.append((indent,node))
+        elif attr:
+            require(stack and len(attr.group(1)) > stack[-1][0] and
+                    attr.group(2) not in stack[-1][1].attrib, "Malformed compiled backup attribute")
+            stack[-1][1].set(attr.group(2),attr.group(3) or attr.group(4))
+        else:
+            raise ValueError("Unexpected compiled backup XML structure")
+    require(root is not None, "Missing compiled backup XML root")
+    return ET.tostring(root,encoding="unicode")
+
+def verify_packaged_backup(apk, aapt2):
+    resources=run(str(aapt2),"dump","resources",str(apk))
+    manifest=run(str(aapt2),"dump","xmltree","--file","AndroidManifest.xml",str(apk))
+    decoded=[]
+    for name, attribute in [("no_backup_legacy","fullBackupContent"),("no_backup_rules","dataExtractionRules")]:
+        matches=re.findall(r"(?m)^ +resource (0x[0-9a-fA-F]+) xml/"+name+
+                           r"\s*$\n +\(\) \(file\) (res/[A-Za-z0-9_./-]+\.xml) type=XML$",resources)
+        require(len(matches)==1 and ".." not in pathlib.PurePosixPath(matches[0][1]).parts,
+                "Missing exact compiled backup resource")
+        rid,path=matches[0]
+        attr=re.findall(r"(?m)^ +A: http://schemas.android.com/apk/res/android:"+attribute+
+                        r"\(0x[0-9a-fA-F]+\)=@(0x[0-9a-fA-F]+)$",manifest)
+        require(attr==[rid],"APK backup rule resource ID does not match manifest")
+        decoded.append(parse_aapt_backup_tree(run(str(aapt2),"dump","xmltree","--file",path,str(apk))))
+    backup_rule_contents(*decoded)
 
 def gate_approved(gate, manifest, expected_code):
     require(isinstance(gate,dict) and gate.get("schemaVersion") == 1 and gate.get("ready") is True, "Release gate not approved")
@@ -198,6 +306,8 @@ def main():
     notices.update({n:(root/n).read_bytes() for n in ("LICENSE","THIRD_PARTY_NOTICES.md")})
     notices.update({n:(root/"docs"/n).read_bytes() for n in ("RECIPIENT_NATIVE_REBUILD.md","runtime-license-inventory.json")})
     notices.update(verify_runtime_legal(root,args.runtime_notices))
+    rules = root/"app/src/main/res/xml"
+    backup_rule_contents((rules/"no_backup_legacy.xml").read_text(),(rules/"no_backup_rules.xml").read_text())
     require(len(notices)>=11, "Incomplete existing legal bundle")
     with zipfile.ZipFile(root/"app/libs/UVCAndroid-sony-bulk-patched.aar") as z:
         expected_native = native_inventory(z,"jni/")
@@ -212,6 +322,10 @@ def main():
     a = inspect_zip(args.aab,"base/",notices,expected_native,sentinels)
     apk = inspect_zip(args.apk,"",notices,expected_native,sentinels)
     run(str(args.zipalign),"-c","-P","16","4",str(args.apk))
+    verify_packaged_backup(args.apk,args.zipalign.parent/"aapt2")
+    with zipfile.ZipFile(args.aab) as bundle:
+        require(all(bundle.getinfo("base/res/xml/"+name+".xml").file_size > 0
+                    for name in ("no_backup_legacy","no_backup_rules")), "Missing AAB backup resource")
     require(a["nativeEntries"]==apk["nativeEntries"] and a["abis"]==apk["abis"], "AAB/APK native set mismatch")
     gate = json.loads((root/"docs/play-release-gate.json").read_text())
     if args.require_store_ready:

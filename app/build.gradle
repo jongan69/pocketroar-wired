@@ -112,8 +112,17 @@ dependencies {
   }
   releaseImplementation files('libs/UVCAndroid-sony-bulk-patched.aar')
   debugImplementation files(ownerUvc15 == 'true' ? ownerNative : sonyUvc)
-  runtimeOnly 'androidx.core:core:1.13.1'
+  implementation 'androidx.core:core:1.13.1'
+  implementation 'androidx.core:core-ktx:1.13.1'
+  implementation 'androidx.collection:collection:1.1.0'
   runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
+  // Already present in the pinned runtime/license inventory via appcompat;
+  // expose its Back dispatcher as an explicit compile dependency.
+  implementation 'androidx.activity:activity:1.6.0'
+  // Keep compile/test resolution aligned with the existing reviewed runtime graph.
+  implementation 'androidx.lifecycle:lifecycle-runtime:2.6.2'
+  implementation 'androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
   runtimeOnly 'androidx.appcompat:appcompat:1.6.1'
   runtimeOnly 'androidx.annotation:annotation:1.8.0'
   runtimeOnly 'cn.hutool:hutool-core:5.8.35'

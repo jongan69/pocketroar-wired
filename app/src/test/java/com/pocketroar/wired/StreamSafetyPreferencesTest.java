@@ -51,4 +51,12 @@ public class StreamSafetyPreferencesTest {
         assertEquals(PhoneFallbackPolicy.Decision.PHONE_BACK,
             PhoneFallbackPolicy.afterWiredLoss(true,true,true,true,true,true,true,false));
     }
+
+    @Test public void backInterceptsOnlyVisibleIdleSettings() {
+        assertTrue(StudioHomePolicy.interceptsBack(true,true,false));
+        assertFalse(StudioHomePolicy.interceptsBack(false,true,false));
+        assertFalse(StudioHomePolicy.interceptsBack(true,true,true));
+        assertFalse(StudioHomePolicy.interceptsBack(true,false,false));
+        assertFalse(StudioHomePolicy.interceptsBack(false,false,true));
+    }
 }

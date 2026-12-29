@@ -1,7 +1,8 @@
 package com.pocketroar.wired;
 
 import android.Manifest;
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import android.app.AlertDialog;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
@@ -42,7 +43,7 @@ import com.pedro.library.rtmp.RtmpStream;
 import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
 import static com.pocketroar.wired.StudioColors.*;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends ComponentActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean labAvailable;
     private TextView headline, stats, deviceStatus, monitorBadge, settingsStatus;
@@ -56,7 +57,17 @@ public final class MainActivity extends Activity {
     private KickChatDock chat;
     private Button chatToggle, setupToggle;
     private boolean showChat, showSetup, workspaceResumed;
-    private android.window.OnBackInvokedCallback settingsBack;
+    private final OnBackPressedCallback settingsBack = new OnBackPressedCallback(false) {
+        @Override public void handleOnBackPressed() {
+            if (StudioHomePolicy.interceptsBack(workspaceResumed,showSetup,sessionView.active())) {
+                closeSettings();
+            } else {
+                // A late callback must not intercept Home/active stream or recurse.
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        }
+    };
     private DeviceStatusReader deviceStatusReader;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
@@ -94,6 +105,9 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Lifecycle-bound AndroidX callback bridges legacy button and API 33+
+        // platform Back, including Android 16 predictive gesture handling.
+        getOnBackPressedDispatcher().addCallback(this, settingsBack);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
         labAvailable = BuildConfig.WIRED_DEBUG_MODE && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         vault = new DestinationVault(getApplicationContext());
@@ -554,15 +568,7 @@ public final class MainActivity extends Activity {
     }
 
     private void syncSettingsBack() {
-        if (android.os.Build.VERSION.SDK_INT < 33) return;
-        boolean intercept = workspaceResumed && showSetup && !sessionView.active();
-        if (intercept && settingsBack == null) {
-            settingsBack = this::closeSettings;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, settingsBack);
-        } else if (!intercept && settingsBack != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(settingsBack);
-            settingsBack = null;
-        }
+        settingsBack.setEnabled(StudioHomePolicy.interceptsBack(workspaceResumed,showSetup,sessionView.active()));
     }
 
     private void closeSettings() {
@@ -575,11 +581,6 @@ public final class MainActivity extends Activity {
         }
         showSetup = false;
         configureWorkspace();
-    }
-
-    @Override public void onBackPressed() {
-        if (showSetup && !sessionView.active()) { closeSettings(); return; }
-        super.onBackPressed();
     }
 
     private void editChatChannel() {

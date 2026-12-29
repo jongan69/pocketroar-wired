@@ -17,7 +17,8 @@
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
   <application android:label="PocketRoar Wired" android:icon="@drawable/ic_wired" android:theme="@style/Theme.PocketRoar"
-    android:allowBackup="false" android:usesCleartextTraffic="false">
+    android:allowBackup="false" android:fullBackupContent="@xml/no_backup_legacy"
+    android:dataExtractionRules="@xml/no_backup_rules" android:usesCleartextTraffic="false">
     <service android:name=".StreamForegroundService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="connectedDevice|camera|microphone" />
     <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden"
       android:exported="true" android:screenOrientation="portrait">

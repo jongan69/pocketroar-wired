@@ -27,7 +27,11 @@ public final class PreviewSettingsDeviceTest {
                 DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
                 views(a).stream().filter(v -> v instanceof CheckBox c && c.getText().toString().contains("Synthetic video"))
                     .map(v -> (CheckBox)v).findFirst().orElseThrow().setChecked(true);
-                button(a,"Back to home").performClick();
+                assertTrue("Idle settings own the lifecycle-bound Back callback",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
+                a.getOnBackPressedDispatcher().onBackPressed();
+                assertFalse("Home must delegate Back to Android",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
             });
             long homeDeadline=SystemClock.uptimeMillis()+8_000;boolean[] home={false};
             while(SystemClock.uptimeMillis()<homeDeadline&&!home[0]){
@@ -46,6 +50,8 @@ public final class PreviewSettingsDeviceTest {
             inst.runOnMainSync(() -> {
                 assertFalse("Settings hidden while preview owns the camera",platform(a).isShown());
                 assertFalse(button(a,"Settings locked").isEnabled());
+                assertFalse("Active preview must not intercept Back as settings",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
                 assertTrue(button(a,"Stop").isEnabled());
                 assertFalse(button(a,"Connect source").isEnabled());
                 assertFalse(button(a,"Choose graphic").isEnabled());
