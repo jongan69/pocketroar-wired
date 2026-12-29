@@ -1,0 +1,213 @@
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/device.c b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/device.c
+index de73b78..6a769a2 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/device.c
++++ b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/device.c
+@@ -39,6 +39,14 @@
+ #include "libuvc/libuvc.h"
+ #include "libuvc/libuvc_internal.h"
+ 
++/* Bounded open-phase diagnostics; never log a device path, FD, serial or data. */
++#ifdef __ANDROID__
++#include <android/log.h>
++#define UVC_OPEN_EVENT(phase, code) __android_log_print(ANDROID_LOG_INFO, "libuvc-open", "phase=%s code=%d", phase, (int)(code))
++#else
++#define UVC_OPEN_EVENT(phase, code) ((void)0)
++#endif
++
+ int uvc_already_open(uvc_context_t *ctx, struct libusb_device *usb_dev);
+ void uvc_free_devh(uvc_device_handle_t *devh);
+ 
+@@ -292,6 +300,7 @@ uvc_error_t uvc_wrap(
+   int err = libusb_wrap_sys_device(context->usb_ctx, sys_dev, &usb_devh);
+   UVC_DEBUG("libusb_wrap_sys_device() = %d", err);
+   if (err != LIBUSB_SUCCESS) {
++    UVC_OPEN_EVENT("android-fd-wrap-failed", err);
+     UVC_EXIT(err);
+     return err;
+   }
+@@ -352,13 +361,17 @@ static uvc_error_t uvc_open_internal(
+ 
+   ret = uvc_get_device_info(internal_devh, &(internal_devh->info));
+ 
+-  if (ret != UVC_SUCCESS)
++  if (ret != UVC_SUCCESS) {
++    UVC_OPEN_EVENT("device-info-failed", ret);
+     goto fail;
++  }
+ 
+   UVC_DEBUG("claiming control interface %d", internal_devh->info->ctrl_if.bInterfaceNumber);
+   ret = uvc_claim_if(internal_devh, internal_devh->info->ctrl_if.bInterfaceNumber);
+-  if (ret != UVC_SUCCESS)
++  if (ret != UVC_SUCCESS) {
++    UVC_OPEN_EVENT("control-interface-claim-failed", ret);
+     goto fail;
++  }
+ 
+   libusb_get_device_descriptor(dev->usb_dev, &desc);
+   internal_devh->is_isight = (desc.idVendor == 0x05ac && desc.idProduct == 0x8501);
+@@ -382,6 +395,7 @@ static uvc_error_t uvc_open_internal(
+     UVC_DEBUG("libusb_submit_transfer() = %d", ret);
+ 
+     if (ret) {
++      UVC_OPEN_EVENT("status-endpoint-submit-failed", ret);
+       fprintf(stderr,
+               "uvc: device has a status interrupt endpoint, but unable to read from it\n");
+       goto fail;
+@@ -395,6 +409,7 @@ static uvc_error_t uvc_open_internal(
+ 
+   DL_APPEND(dev->ctx->open_devices, internal_devh);
+   *devh = internal_devh;
++  UVC_OPEN_EVENT("device-opened", ret);
+ 
+   UVC_EXIT(ret);
+ 
+@@ -1095,6 +1110,10 @@ uvc_error_t uvc_scan_control(uvc_device_handle_t *devh, uvc_device_info_t *info)
+ 
+   while (buffer_left >= 3) { // parseX needs to see buf[0,2] = length,type
+     block_size = buffer[0];
++    if (block_size < 3 || block_size > buffer_left) {
++      UVC_OPEN_EVENT("malformed-control-descriptor", UVC_ERROR_INVALID_DEVICE);
++      return UVC_ERROR_INVALID_DEVICE;
++    }
+     parse_ret = uvc_parse_vc(devh->dev, info, buffer, block_size);
+ 
+     if (parse_ret != UVC_SUCCESS) {
+@@ -1128,6 +1147,16 @@ uvc_error_t uvc_parse_vc_header(uvc_device_t *dev,
+     + (block[3] >> 4) * 10 + (block[3] & 0x0f);
+   */
+ 
++  /* The VC header layout is 12+n bytes for UVC 1.0/1.1/1.5.
++   * Validate lengths before reading bcdUVC or streaming-interface numbers.
++   * Limit the extension exactly to 1.5; unknown future revisions stay held. */
++  if (!block || block_size < 12 || block[0] != block_size ||
++      block[1] != 0x24 || block[2] != UVC_VC_HEADER ||
++      block[11] == 0 || block_size != 12u + block[11]) {
++    UVC_OPEN_EVENT("malformed-vc-header", UVC_ERROR_INVALID_DEVICE);
++    return UVC_ERROR_INVALID_DEVICE;
++  }
++
+   info->ctrl_if.bcdUVC = SW_TO_SHORT(&block[3]);
+ 
+   switch (info->ctrl_if.bcdUVC) {
+@@ -1138,13 +1167,21 @@ uvc_error_t uvc_parse_vc_header(uvc_device_t *dev,
+     info->ctrl_if.dwClockFrequency = DW_TO_INT(block + 7);
+     break;
+   case 0x0110:
++  case 0x0150:
++    /* Existing streaming control transport handles 34/48-byte blocks. */
+     break;
+   default:
++    UVC_OPEN_EVENT("unsupported-bcdUVC", info->ctrl_if.bcdUVC);
+     UVC_EXIT(UVC_ERROR_NOT_SUPPORTED);
+     return UVC_ERROR_NOT_SUPPORTED;
+   }
+ 
++  UVC_OPEN_EVENT("vc-header-bcdUVC", info->ctrl_if.bcdUVC);
+   for (i = 12; i < block_size; ++i) {
++    /* Each member must identify a distinct streaming interface. */
++    for (size_t j = 12; j < i; ++j) {
++      if (block[j] == block[i]) return UVC_ERROR_INVALID_DEVICE;
++    }
+     scan_ret = uvc_scan_streaming(dev, info, block[i]);
+     if (scan_ret != UVC_SUCCESS) {
+       ret = scan_ret;
+@@ -1329,7 +1366,14 @@ uvc_error_t uvc_scan_streaming(uvc_device_t *dev,
+ 
+   ret = UVC_SUCCESS;
+ 
++  if (interface_idx < 0 || interface_idx >= info->config->bNumInterfaces ||
++      info->config->interface[interface_idx].num_altsetting <= 0)
++    return UVC_ERROR_INVALID_DEVICE;
+   if_desc = &(info->config->interface[interface_idx].altsetting[0]);
++  if (info->ctrl_if.bcdUVC == 0x0150 &&
++      (if_desc->bInterfaceNumber != interface_idx || if_desc->bInterfaceClass != 14 ||
++       if_desc->bInterfaceSubClass != 2))
++    return UVC_ERROR_INVALID_DEVICE;
+   buffer = if_desc->extra;
+   buffer_left = if_desc->extra_length;
+ 
+@@ -1349,6 +1393,10 @@ uvc_error_t uvc_scan_streaming(uvc_device_t *dev,
+ 
+   while (buffer_left >= 3) {
+     block_size = buffer[0];
++    if (block_size < 3 || block_size > buffer_left) {
++      UVC_OPEN_EVENT("malformed-streaming-descriptor", UVC_ERROR_INVALID_DEVICE);
++      return UVC_ERROR_INVALID_DEVICE;
++    }
+     parse_ret = uvc_parse_vs(dev, info, stream_if, buffer, block_size);
+ 
+     if (parse_ret != UVC_SUCCESS) {
+diff --git a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+index 2d7c664..142ab80 100644
+--- a/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
++++ b/third_party/UVCAndroid/libuvccamera/src/main/jni/libuvc/src/stream.c
+@@ -395,7 +395,7 @@ uvc_error_t uvc_query_stream_ctrl(
+         }
+         return err;
+     }
+-    if (err < len) {
++    if (err < len || (bcdUVC == 0x0150 && err != len)) {
+ #if !defined(__LP64__)
+         LOGE("transfered bytes is smaller than data bytes:%d expected %d", err, len);
+ #else
+@@ -573,6 +573,10 @@ uvc_error_t uvc_stream_ctrl(uvc_stream_handle_t *strmh, uvc_stream_ctrl_t *ctrl)
+     if (strmh->running)
+         return UVC_ERROR_BUSY;
+ 
++    if (strmh->devh->info->ctrl_if.bcdUVC == 0x0150 &&
++        (!ctrl->bFormatIndex || !ctrl->bFrameIndex || !ctrl->dwFrameInterval ||
++         !ctrl->dwMaxVideoFrameSize || !ctrl->dwMaxPayloadTransferSize))
++        return UVC_ERROR_INVALID_MODE;
+     ret = uvc_query_stream_ctrl(strmh->devh, ctrl, 0, UVC_SET_CUR);
+     if (ret != UVC_SUCCESS)
+         return ret;
+@@ -648,6 +652,8 @@ uvc_error_t uvc_get_stream_ctrl_format_size(
+         int width, int height,
+         int fps) {
+     uvc_streaming_interface_t *stream_if;
++    const int strict15 = devh->info->ctrl_if.bcdUVC == 0x0150;
++    if (strict15 && fps <= 0) return UVC_ERROR_INVALID_MODE;
+ 
+     /* find a matching frame descriptor and interval */
+     DL_FOREACH(devh->info->stream_ifs, stream_if) {
+@@ -667,9 +673,13 @@ uvc_error_t uvc_get_stream_ctrl_format_size(
+ 
+                 ctrl->bInterfaceNumber = stream_if->bInterfaceNumber;
+                 UVC_DEBUG("claiming streaming interface %d", stream_if->bInterfaceNumber);
+-                uvc_claim_if(devh, ctrl->bInterfaceNumber);
++                uvc_error_t claim = uvc_claim_if(devh, ctrl->bInterfaceNumber);
++                if (strict15 && claim != UVC_SUCCESS) return claim;
+                 /* get the max values */
+-                uvc_query_stream_ctrl(devh, ctrl, 1, UVC_GET_MAX);
++                uvc_error_t get_max = uvc_query_stream_ctrl(devh, ctrl, 1, UVC_GET_MAX);
++                if (strict15 && get_max != UVC_SUCCESS) return get_max;
++                /* The newly supported 1.5 path accepts discrete advertised intervals only. */
++                if (strict15 && !frame->intervals) continue;
+ 
+                 if (frame->intervals) {
+                     for (interval = frame->intervals; *interval; ++interval) {
+@@ -785,6 +795,24 @@ uvc_error_t uvc_probe_stream_ctrl(
+         uvc_stream_ctrl_t *ctrl) {
+     uvc_stream_ctrl_t required_ctrl = *ctrl;
+ 
++    /* UVC 1.5 is a newly admitted protocol. Require real successful replies,
++     * and never expose an uncommitted or different interval as negotiated.
++     * Keep the established legacy-camera path unchanged for this narrow fix. */
++    if (devh->info->ctrl_if.bcdUVC == 0x0150) {
++        uvc_stream_ctrl_t actual = required_ctrl;
++        uvc_error_t ret = uvc_query_stream_ctrl(devh, &actual, 1, UVC_SET_CUR);
++        if (ret != UVC_SUCCESS) return ret;
++        ret = uvc_query_stream_ctrl(devh, &actual, 1, UVC_GET_CUR);
++        if (ret != UVC_SUCCESS) return ret;
++        if (!_uvc_stream_params_negotiated(&required_ctrl, &actual) ||
++            !actual.bFormatIndex || !actual.bFrameIndex ||
++            !actual.dwFrameInterval || actual.dwFrameInterval != required_ctrl.dwFrameInterval ||
++            !actual.dwMaxVideoFrameSize || !actual.dwMaxPayloadTransferSize)
++            return UVC_ERROR_INVALID_MODE;
++        *ctrl = actual;
++        return UVC_SUCCESS;
++    }
++
+     uvc_query_stream_ctrl(devh, ctrl, 1, UVC_SET_CUR);
+     uvc_query_stream_ctrl(devh, ctrl, 1, UVC_GET_CUR);
+ 

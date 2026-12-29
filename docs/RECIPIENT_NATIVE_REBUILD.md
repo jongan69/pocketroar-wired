@@ -92,3 +92,90 @@ native ELF alignment, not necessarily every required transitive NOTICE.
 Do not equate the relink exercise with legal advice or mark the existing
 release gate passed solely from this test. No actual Play artifact or
 license-review record was submitted.
+
+## Held all-ABI UVC 1.5 candidate (separate unsigned engineering lane)
+
+The default remains the original AAR above. The optional held candidate
+SHA-256 `11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21`
+is rebuilt from that same precise corresponding SDK source with the following sequential
+[published patch files](https://github.com/jongan69/pocketroar-wired/tree/77f827ef484b5f399e97fa79374ef1943f38472a/docs/patches/uvc15-owner):
+`action6-uvc15.patch`, `generic-mjpeg/strict-iso-mjpeg.patch`,
+`diagnostics/diagnostics.patch`. The exact provenance and per-ABI original,
+rebuilt and packaged SHA-256 values are in the app source
+`docs/patches/uvc15-owner/all-abi-native-provenance.json`. Rebuild with
+NDK26.1.10909125 and native host YASM1.3.0 as described in
+`tools/rebuild_held_uvc_all_abi.py`, providing an existing local copy of the
+exact SDK git revision and a **new** disposable output directory. No original
+SDK worktree or artifact is modified by this script. The reproducibility
+recipe checks three source digests, runs the descriptor/probe/strict parser
+regressions, builds four ABIs with normalized file prefixes, compares
+dynamic exports, SONAME and NEEDED, and repackages only the eight changed
+`libuvc`/ `libUVCCamera` members. The expected final archive hash must match,
+never silently accept a divergent build. All original LGPL libusb objects,
+other native objects, Java classes, metadata and notices remain unchanged.
+
+An unsigned candidate package may be built locally with
+`-PwiredHeldNativeAarPath=/absolute/path/to/the/rebuilt.aar` and verified
+with `--held-native-aar` on the package verifier. The exact selected
+native bytes are independently checked against both the AAB and APK.
+This lane cannot qualify the production store gate or internal Play
+distribution and does not enable owner-debug camera fallback flags. The
+older recipient exercise above verifies the original default wrapper; it
+does not certify the held wrapper. A reviewed recipient re-link exercise
+must replace the actual candidate LGPL libusb dependencies and load its
+unchanged wrapper with the modified library on the supported emulator(s).
+No signing, upload, distribution or live device installation is authorized
+by the candidate qualification. Recipients may always build and modify
+their own copies as permitted by the applicable licenses.
+
+### Held candidate recipient replacement evidence (packaging, not execution)
+
+A separate disposable local fixture now exercises the actual held wrapper.
+From a fresh checkout of the exact corresponding source, use
+`tools/stage_recipient_relink.py prepare --source <sdk>` to change only the
+libusb version marker. With the already-qualified NDK r26b, use the
+same native build recipe as `rebuild_held_uvc_all_abi.py` but substitute
+`APP_MODULES=usb1.0` and use all four ABIs. Preserve the normalized
+source-prefix/map options; no wrapper source or original AAR may change.
+Create a fresh app copy with `git archive HEAD | tar -xf - -C <copy>`.
+Run `tools/stage_held_recipient_relink.py --source <sdk> --app <copy>
+--held <held-aar> --libs <ndk-libs-output> --scratch <new-scratch>
+--llvm-bin <ndk-host-bin>`. It requires the exact base source and exact
+single-marker diff, byte-checks the reviewed held AAR, compares all defined
+dynamic exports and dependencies, and stages only the four LGPL objects.
+The distinct fixture digest is set in the disposable copy only.
+Build the unsigned release APK and AAB in that copy using
+`./gradlew --offline --dependency-verification strict
+-PwiredHeldNativeAarPath=<copy>/app/libs/held-recipient-relink-fixture.aar
+:app:testReleaseUnitTest :app:assembleRelease :app:bundleRelease`.
+Run `tools/verify_held_recipient_package.py --app <copy> --held <held-aar>
+--bundletool <pinned-bundletool> --build-tools <android-build-tools-dir>`
+from the unchanged source repository. This separate verifier cannot qualify
+a Play distribution: the fixture changes LGPL bytes not included in the
+reviewed candidate pin.
+
+Actual local fixture: SHA-256
+`e6e8a8babd2d39d3d08ea54bd5f91afdca744988146c3d8d657a2822c17b62f9`.
+All four real rebuilt LGPL libraries contained the marker; each preserved
+91 exact exported symbols, the SONAME, the four NEEDED entries and 16KB
+ELF alignment. Both unmodified held wrapper libraries depend on that SONAME.
+All other AAR members stayed byte-identical; the 20 packaged native objects
+matched the fixture in the AAB and APK. The unsigned packages passed
+bundletool validation, APK 16KB zipalign, original manifest/backup/legal
+checks (20 legal files) and 155 unit tests in 34 suites.
+
+No Android emulator/system image was present locally. Thus **no held
+recipient runtime test yet**. On an independently available, disposable
+test emulator with an appropriate ABI (and separately on a 16KB runtime),
+add the existing release instrumentation staging block from the original
+recipient workflow to the disposable copy, not to the distribution source.
+Only use ephemeral local test signing, never the publisher key; then run
+the existing `RecipientRelinkDeviceTest` via the managed-device
+instrumentation task for the explicit recipient fixture. The test checks the
+marker in the actual process ABI, invokes real JNI initialization, and opens
+the app. Check the active process ABI/page size, instrumentation report,
+and retain a distinct receipt. Test each supported ABI on an appropriate
+runtime where available. This is still not a physical camera, hot-swap,
+audio, background or endurance test. The default original unsigned artifact
+and exact held unsigned artifact remain untouched. Do not install the fixture
+on a user device or distribute it.

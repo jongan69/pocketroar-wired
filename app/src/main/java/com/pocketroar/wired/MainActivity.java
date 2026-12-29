@@ -1,14 +1,23 @@
 package com.pocketroar.wired;
 
 import android.Manifest;
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import android.app.AlertDialog;
 import android.content.pm.ApplicationInfo;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import android.net.Uri;
 import java.io.InputStream;
 import android.content.pm.PackageManager;
@@ -34,22 +43,37 @@ import com.pedro.library.rtmp.RtmpStream;
 import com.pedro.encoder.input.gl.render.filters.object.ImageFilterRender;
 import static com.pocketroar.wired.StudioColors.*;
 
-public final class MainActivity extends Activity {
-    private enum State { IDLE, PREVIEW, READY, CONNECTING, PUBLISHING, STOPPED }
+public final class MainActivity extends ComponentActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private State state = State.IDLE;
-    private int generation = 0;
     private boolean labAvailable;
-    private RtmpStream engine;
-    private TextView headline, stats, deviceStatus, monitorBadge;
+    private TextView headline, stats, deviceStatus, monitorBadge, settingsStatus;
     private StudioUi studio;
+    private LinearLayout workspace, monitor, monitorBody;
+    private FrameLayout previewFrame;
+    private TextView fallbackFeedbackBanner;
+    private final FallbackFeedback fallbackFeedback=new FallbackFeedback();
+    private final Runnable clearFallbackFeedback=()->{if(fallbackFeedbackBanner!=null)fallbackFeedbackBanner.setVisibility(View.INVISIBLE);};
+    private ScrollView settings;
+    private KickChatDock chat;
+    private Button chatToggle, setupToggle;
+    private boolean showChat, showSetup, workspaceResumed;
+    private final OnBackPressedCallback settingsBack = new OnBackPressedCallback(false) {
+        @Override public void handleOnBackPressed() {
+            if (StudioHomePolicy.interceptsBack(workspaceResumed,showSetup,sessionView.active())) {
+                closeSettings();
+            } else {
+                // A late callback must not intercept Home/active stream or recurse.
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        }
+    };
     private DeviceStatusReader deviceStatusReader;
-    private SessionDiagnostics sessionDiagnostics;
     private DeviceReadiness.Snapshot lastDeviceSnapshot;
     private final Runnable pollDeviceStatus = new Runnable() {
         @Override public void run() {
             lastDeviceSnapshot = deviceStatusReader.read();
-            if (sessionDiagnostics != null) sessionDiagnostics.device(lastDeviceSnapshot);
+            if(streamService!=null)streamService.session().device(lastDeviceSnapshot);
             updateDeviceStatus();
             ui.postDelayed(this, 5_000L);
         }
@@ -63,28 +87,32 @@ public final class MainActivity extends Activity {
     private Spinner overlay;
     private Bitmap chosenImage;
     private EditText server, key;
-    private Spinner destination, quality;
-    private CheckBox pattern, adaptive;
-    private AdaptiveVideoBitrate controller;
-    private AdaptiveFramePressure framePressure;
-    private NetworkPressureMonitor networkPressure;
-    private long queueStatsAt = -1;
-    private int requestedFps;
-    private int configuredBitrate, requestedBitrate;
-    private long queueBytes;
-    private boolean pendingStart, pendingLabStart, everSent, activeSynthetic;
-    private long reportedBitrate;
+    private Spinner destination, quality, sourcePicker, outputOrientation;
+    private java.util.List<DestinationProfile> destinationProfiles;
+    private StreamPolicy.Mode loadedDestination;
+    private StreamSourceChoice pendingSourceChoice;
+    private CheckBox pattern, adaptive, labAdaptive, keepCameraRecovery, phoneFallback;
+    private Button recoveryMicButton;
+    private boolean pendingStart,pendingLabStart;
+    private StreamSession.View sessionView=StreamSession.View.idle();
+    private StreamForegroundService streamService;
+    private boolean serviceBound, activityResumed, forcePreviewLayout;
+    private final Object previewOwner=new Object();
+    private final java.util.function.Consumer<StreamSession.View> sessionListener=this::onSessionView;
     private static final int PERMS = 72;
+    private static final int NOTIFY_PERMISSION = 74;
     private static final int PICK_GRAPHIC = 73;
-    private long lastVideoPackets, lastVideoAt;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Lifecycle-bound AndroidX callback bridges legacy button and API 33+
+        // platform Back, including Android 16 predictive gesture handling.
+        getOnBackPressedDispatcher().addCallback(this, settingsBack);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
         labAvailable = BuildConfig.WIRED_DEBUG_MODE && (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         vault = new DestinationVault(getApplicationContext());
         studio = new StudioUi(this);
-        LinearLayout root = new LinearLayout(this);
+        LinearLayout root = workspace = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setBackgroundColor(WINDOW);
         root.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -96,7 +124,7 @@ public final class MainActivity extends Activity {
             });
         }
 
-        LinearLayout monitor = new LinearLayout(this);
+        monitor = new LinearLayout(this);
         monitor.setOrientation(LinearLayout.VERTICAL);
         root.addView(monitor, new LinearLayout.LayoutParams(0, -1, 3.2f));
         LinearLayout header = new LinearLayout(this);
@@ -120,20 +148,68 @@ public final class MainActivity extends Activity {
         monitorBadge.setSingleLine();
         header.addView(monitorBadge, new LinearLayout.LayoutParams(-2, -2));
         monitor.addView(header);
+        // The camera SurfaceView remains attached to this one parent through every
+        // chat/setup toggle and configuration change; no reconnect or encoder restart.
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        chatToggle = studio.button("Show chat", StudioUi.Action.SECONDARY);
+        chatToggle.setId(R.id.show_chat);
+        chatToggle.setOnClickListener(v -> {
+            if (mode() != StreamPolicy.Mode.KICK) return;
+            showChat = !chatVisible();
+            if (showChat && portraitWorkspace()) showSetup = false;
+            getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean("showKickChat",showChat).apply();
+            configureWorkspace();
+        });
+        setupToggle = studio.button("Settings", StudioUi.Action.SECONDARY);
+        setupToggle.setId(R.id.show_setup);
+        setupToggle.setOnClickListener(v -> {
+            if (!StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart)) return;
+            showSetup = true;
+            configureWorkspace();
+        });
+        addAction(toolbar,chatToggle,1,0);
+        addAction(toolbar,setupToggle,1,6);
+        addSpaced(monitor,toolbar,6);
+
+        monitorBody = new LinearLayout(this);
+        monitorBody.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,0,1);
+        bodySlot.topMargin = dp(7);
+        bodySlot.bottomMargin = dp(7);
+        monitor.addView(monitorBody,bodySlot);
         preview = new SurfaceView(this);
         preview.setId(R.id.camera_monitor);
-        preview.setContentDescription("Wired camera preview");
-        LinearLayout.LayoutParams surfaceSlot = new LinearLayout.LayoutParams(-1, 0, 1);
-        surfaceSlot.topMargin = dp(8);
-        surfaceSlot.bottomMargin = dp(7);
-        monitor.addView(studio.monitor(preview), surfaceSlot);
+        preview.setContentDescription("Camera preview, not the outgoing chat");
+        previewFrame = studio.monitor(preview, this::displayedOutput);
+        // Fixed-layer transient source feedback; never changes the preview parent or aspect.
+        fallbackFeedbackBanner=studio.text("",13,TEXT);
+        fallbackFeedbackBanner.setGravity(Gravity.CENTER);
+        fallbackFeedbackBanner.setMinimumHeight(dp(48));
+        fallbackFeedbackBanner.setPadding(dp(8),dp(6),dp(8),dp(6));
+        fallbackFeedbackBanner.setBackground(studio.shape(PANEL,8,STROKE));
+        fallbackFeedbackBanner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        fallbackFeedbackBanner.setVisibility(View.INVISIBLE);
+        FrameLayout.LayoutParams feedbackSlot=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);
+        feedbackSlot.setMargins(dp(6),dp(6),dp(6),0);
+        previewFrame.addView(fallbackFeedbackBanner,feedbackSlot);
+        monitorBody.addView(previewFrame,new LinearLayout.LayoutParams(-1,0,1));
+        chat = new KickChatDock(this,studio,this::editChatChannel);
+        chat.setId(R.id.kick_chat);
+        chat.setVisibility(View.GONE);
+        monitorBody.addView(chat,new LinearLayout.LayoutParams(-1,0,1));
+        String savedChannel = getSharedPreferences("wired-ui",MODE_PRIVATE).getString("kickChatChannel","");
+        if (savedChannel != null && !savedChannel.isEmpty()) {
+            try { chat.channel(savedChannel); } catch (IllegalArgumentException ignored) {}
+        }
+        showChat = getSharedPreferences("wired-ui",MODE_PRIVATE).getBoolean("showKickChat",portraitWorkspace());
 
         LinearLayout streamDetails = new LinearLayout(this);
         streamDetails.setOrientation(LinearLayout.VERTICAL);
         streamDetails.setMinimumHeight(dp(48));
         streamDetails.setTooltipText("Stream details");
         streamDetails.setOnClickListener(v -> {
-            CharSequence metrics = stats.getText();
+            CharSequence metrics = sessionView.metrics().isEmpty() ? stats.getText() : sessionView.metrics();
             new AlertDialog.Builder(this).setTitle("Stream details")
                 .setMessage(headline.getText() + (metrics.length() == 0 ? "" : "\n\n" + metrics))
                 .setPositiveButton("Close", null).show();
@@ -159,7 +235,7 @@ public final class MainActivity extends Activity {
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
         options.setPadding(dp(11), dp(10), dp(11), dp(10));
-        ScrollView settings = new ScrollView(this);
+        settings = new ScrollView(this);
         settings.setId(R.id.studio_settings);
         settings.setBackground(studio.shape(PANEL, 14, STROKE));
         settings.setFillViewport(true);
@@ -167,13 +243,29 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams settingsSlot = new LinearLayout.LayoutParams(0, -1, 2);
         settingsSlot.setMarginStart(dp(12));
         root.addView(settings, settingsSlot);
-        TextView setup = studio.text("Setup", 17, TEXT);
+        LinearLayout settingsHeader = new LinearLayout(this);
+        settingsHeader.setGravity(Gravity.CENTER_VERTICAL);
+        Button settingsBack = studio.button("Back to home", StudioUi.Action.SECONDARY);
+        settingsBack.setContentDescription("Return to the stream home screen");
+        settingsBack.setOnClickListener(v -> closeSettings());
+        settingsHeader.addView(settingsBack,new LinearLayout.LayoutParams(-2,dp(48)));
+        TextView setup = studio.text("Settings", 22, TEXT);
         studio.heading(setup);
-        options.addView(setup);
-        destination = spinner(labAvailable ? new String[]{"Kick","Custom RTMPS","Private Wi-Fi lab","TikTok LIVE · experimental"} :
-            new String[]{"Kick","Custom RTMPS"});
+        LinearLayout.LayoutParams headingSlot = new LinearLayout.LayoutParams(0,-2,1);
+        headingSlot.setMarginStart(dp(12));
+        settingsHeader.addView(setup,headingSlot);
+        options.addView(settingsHeader);
+        TextView setupHelp = studio.text("Choose your destination, camera and stream preferences before connecting. Credentials stay on this phone.", 13, SECONDARY);
+        addSpaced(options,setupHelp,10);
+        settingsStatus = studio.text("", 13, TEXT);
+        settingsStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        addSpaced(options,settingsStatus,6);
+        StreamSafetyPreferences safety = StreamSafetyPreferences.read(getSharedPreferences("wired-ui",MODE_PRIVATE).getAll());
+        destinationProfiles = DestinationProfile.offered(labAvailable);
+        destination = spinner(destinationProfiles.stream().map(DestinationProfile::label).toArray(String[]::new));
+        destination.setId(R.id.stream_destination);
         String prior = getSharedPreferences("wired-ui", MODE_PRIVATE).getString("platform","KICK");
-        destination.setSelection("CUSTOM".equals(prior) ? 1 : "TIKTOK".equals(prior) && labAvailable ? 3 : 0);
+        destination.setSelection(DestinationProfile.restoredIndex(destinationProfiles,prior));
         options.addView(section("DESTINATION"));
         options.addView(destination);
         platformNote = studio.text("", 12, SECONDARY);
@@ -181,9 +273,8 @@ public final class MainActivity extends Activity {
         creatorSetup = button("Open creator setup");
         addSpaced(options, creatorSetup, 4);
         creatorSetup.setOnClickListener(v -> {
-            if (engine != null) return;
-            String url = mode() == StreamPolicy.Mode.KICK ? "https://dashboard.kick.com/channel/stream" :
-                mode() == StreamPolicy.Mode.TIKTOK ? "https://livecenter.tiktok.com/activity/obs_onboarding" : null;
+            if (sessionView.active() || !destinationReady()) return;
+            String url = selectedDestination().dashboard();
             if (url != null) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                 catch (RuntimeException ignored) { put("Open the official platform dashboard in your browser."); }
@@ -193,7 +284,7 @@ public final class MainActivity extends Activity {
         kickDraft.setVisibility(View.GONE);
         addSpaced(options, kickDraft, 4);
         kickDraft.setOnClickListener(v -> {
-            if (engine == null && mode() == StreamPolicy.Mode.KICK) {
+            if (!sessionView.active() && mode() == StreamPolicy.Mode.KICK) {
                 new KickDraftEditor(this, () -> put(getString(R.string.kick_draft_saved))).show();
             }
         });
@@ -209,46 +300,76 @@ public final class MainActivity extends Activity {
         addSpaced(options, credentialsRow, 6);
         quickLab = button("Connect & start private test");
         quickLab.setVisibility(View.GONE);
-        addSpaced(options, quickLab, 6);
         quickLab.setOnClickListener(v -> quickStartLab());
         saveDestination.setOnClickListener(v -> {
-            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !destinationReady() || !DestinationVault.eligible(mode())) return;
             try { StreamPolicy.endpoint(mode(),server.getText().toString(),key.getText().toString(),labAvailable); }
             catch (IllegalArgumentException e) { put(e.getMessage()); return; }
             put(vault.save(mode(),server.getText().toString(),key.getText().toString(),labAvailable)
                 ? "Destination saved securely on this phone." : "Could not save the destination. Streaming still works.");
         });
         forgetDestination.setOnClickListener(v -> {
-            if (!canEditDestination() || !DestinationVault.eligible(mode())) return;
+            if (!canEditDestination() || !destinationReady() || !DestinationVault.eligible(mode())) return;
             final StreamPolicy.Mode selectedMode = mode();
             new AlertDialog.Builder(this).setTitle("Forget this destination?")
                 .setMessage("Only the locally saved URL and key for this platform are removed. Your provider key is not reset.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Forget",(dialog,which) -> {
-                    if (!canEditDestination() || mode() != selectedMode) return;
+                    if (!canEditDestination() || !destinationReady() || mode() != selectedMode) return;
                     if (vault.forget(selectedMode)) {
                         server.setText(""); key.setText("");
                         put("Saved destination removed from this phone.");
                     } else put("Unable to forget the destination; retry when the phone is unlocked.");
                 }).show();
         });
+        sourcePicker = spinner(java.util.Arrays.stream(StreamSourceChoice.values()).map(s -> s.label).toArray(String[]::new));
+        sourcePicker.setId(R.id.stream_source_choice);
+        sourcePicker.setSelection(StreamSourceChoice.initial(
+            PhoneCameraSource.available(this, StreamSourceChoice.PHONE_BACK),
+            PhoneCameraSource.available(this, StreamSourceChoice.PHONE_FRONT),
+            UsbCameraSource.soleCamera(this) != null).ordinal());
+        options.addView(section("CAMERA SOURCE"));
+        options.addView(sourcePicker);
+        outputOrientation = spinner(java.util.Arrays.stream(StreamPolicy.Output.values()).map(o -> o.label).toArray(String[]::new));
+        outputOrientation.setId(R.id.stream_output_orientation);
+        outputOrientation.setSelection(StreamPolicy.Output.LANDSCAPE.ordinal());
+        options.addView(section("STREAM ORIENTATION"));
+        options.addView(outputOrientation);
         quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
         adaptive = new CheckBox(this);
-        adaptive.setText("Adaptive bitrate (private lab experiment)");
+        adaptive.setText("Adaptive video bitrate (experimental)");
         adaptive.setTextSize(13);
         adaptive.setTextColor(TEXT);
         adaptive.setMinimumHeight(dp(48));
-        adaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        adaptive.setChecked(safety.adaptiveBitrate());
+        adaptive.setEnabled(true);
+        adaptive.setOnCheckedChangeListener((v, checked) -> {
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.ADAPTIVE,checked).apply();
+        });
         options.addView(adaptive);
+        addSpaced(options,studio.text("Off by default. Opt in to video-only adaptation from measured sender pressure. Constrained-link recovery is not fully qualified; the fixed preset is safer. Audio and frame rate stay unchanged.",12,SECONDARY),5);
+        labAdaptive = new CheckBox(this);
+        labAdaptive.setText("Adaptive bitrate and cadence (private lab experiment)");
+        labAdaptive.setTextSize(13);
+        labAdaptive.setTextColor(TEXT);
+        labAdaptive.setMinimumHeight(dp(48));
+        labAdaptive.setChecked(safety.labAdaptive());
+        labAdaptive.setOnCheckedChangeListener((v, checked) -> {
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.LAB_ADAPTIVE,checked).apply();
+        });
+        labAdaptive.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(labAdaptive);
+        if (labAvailable) addSpaced(options,studio.text("Private lab only. This separate experiment supersedes the normal video-only controller on the private receiver; never affects normal broadcasts.",12,SECONDARY),5);
         // Manual in-session lower target, independent of the private ABR lab.
         reduceBitrate = button(getString(R.string.network_reduce_video_bitrate));
         reduceBitrate.setId(R.id.reduce_video_bitrate);
         reduceBitrate.setEnabled(false);
+        reduceBitrate.setVisibility(View.INVISIBLE);
         reduceBitrate.setOnClickListener(v -> lowerVideoBitrate());
-        addSpaced(options, reduceBitrate, 4);
+
         overlay = spinner(new String[]{"Overlay off","PocketRoar corner mark","Custom corner graphic"});
         options.addView(section("GRAPHICS"));
         options.addView(overlay);
@@ -265,6 +386,34 @@ public final class MainActivity extends Activity {
         pattern.setMinimumHeight(dp(48));
         pattern.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
         options.addView(pattern);
+        keepCameraRecovery = new CheckBox(this);
+        keepCameraRecovery.setText("Keep stream and mic running on camera loss (experimental, up to 20 min)");
+        keepCameraRecovery.setTextSize(13);
+        keepCameraRecovery.setTextColor(TEXT);
+        keepCameraRecovery.setMinimumHeight(dp(48));
+        keepCameraRecovery.setChecked(safety.keepAlive());
+        keepCameraRecovery.setOnCheckedChangeListener((v, checked) -> {
+            if (!sessionView.active()) getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean(StreamSafetyPreferences.KEEP_ALIVE,checked).apply();
+            if (phoneFallback != null && !sessionView.active()) controls();
+        });
+        keepCameraRecovery.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        options.addView(keepCameraRecovery);
+        if (labAvailable) addSpaced(options,studio.text("Supported engineering USB sessions retain the current broadcast on a reconnecting slate. Stop ends the session immediately.",12,SECONDARY),5);
+        phoneFallback = new CheckBox(this);
+        phoneFallback.setText(BuildConfig.WIRED_OWNER_PHONE_FALLBACK ? "Rear phone-camera fallback (experimental owner beta)" : "Phone-camera fallback (private test beta)");
+        phoneFallback.setTextSize(13);
+        phoneFallback.setTextColor(TEXT);
+        phoneFallback.setMinimumHeight(dp(48));
+        phoneFallback.setChecked(false);
+        phoneFallback.setEnabled(false);
+        phoneFallback.setVisibility(labAvailable ? View.VISIBLE : View.GONE);
+        phoneFallback.setOnCheckedChangeListener((v, checked) -> { if (!sessionView.active()) controls(); });
+        options.addView(phoneFallback);
+        if(labAvailable)addSpaced(options,studio.text((BuildConfig.WIRED_OWNER_PHONE_FALLBACK ? "Experimental owner debug only. Off by default; verify privately first. " : "Off by default, only in Private Wi-Fi lab. ") + "When selected, the phone rear camera may send video after USB loss while the same foreground broadcast is active, even with Studio hidden. Stop ends it immediately.",12,SECONDARY),5);
+        recoveryMicButton = button("Mute microphone");
+        recoveryMicButton.setVisibility(View.INVISIBLE);
+        recoveryMicButton.setOnClickListener(v -> toggleRecoveryMicrophone());
+
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.START);
         connect = studio.button("Connect source", StudioUi.Action.PRIMARY);
@@ -274,6 +423,12 @@ public final class MainActivity extends Activity {
         addAction(row, go, 1, 7);
         addAction(row, stop, .83f, 7);
         addSpaced(monitor, row, 6);
+        addSpaced(monitor,quickLab,4);
+        LinearLayout streamActions = new LinearLayout(this);
+        streamActions.setMinimumHeight(dp(48));
+        addAction(streamActions,reduceBitrate,1,0);
+        addAction(streamActions,recoveryMicButton,1,6);
+        addSpaced(monitor,streamActions,4);
         checkUsb = button("Check USB connection");
         addSpaced(options, checkUsb, 4);
         checkUsb.setOnClickListener(v -> put(UsbCameraSource.inspect(this)));
@@ -281,9 +436,9 @@ public final class MainActivity extends Activity {
         addSpaced(options, sessionSummary, 4);
         sessionSummary.setOnClickListener(v -> new AlertDialog.Builder(this)
             .setTitle("Session diagnostics · local only")
-            .setMessage(sessionDiagnostics == null
+            .setMessage(sessionView.diagnostic() == null
                 ? "Start a broadcast to collect a session summary. Nothing is uploaded or saved."
-                : sessionDiagnostics.describe(android.os.SystemClock.elapsedRealtime())
+                : sessionView.diagnostic()
                     + "\n\nKept in this Studio screen only. Nothing is uploaded or saved.")
             .setPositiveButton("Close", null)
             .show());
@@ -292,7 +447,7 @@ public final class MainActivity extends Activity {
         privacyPolicy.setId(R.id.privacy_policy);
         addSpaced(options, privacyPolicy, 4);
         privacyPolicy.setOnClickListener(v -> {
-            if (engine != null) { put("Stop the current session before opening the privacy policy."); return; }
+            if (sessionView.active()) { put("Stop the current session before opening the privacy policy."); return; }
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.privacy_policy_url)))); }
             catch (RuntimeException ignored) { put(getString(R.string.privacy_policy_open_failed)); }
         });
@@ -301,7 +456,7 @@ public final class MainActivity extends Activity {
         openSourceNotices.setId(R.id.open_source_notices);
         addSpaced(options,openSourceNotices,4);
         openSourceNotices.setOnClickListener(v -> {
-            if (engine != null) { put("Stop the current session before opening notices."); return; }
+            if (sessionView.active()) { put("Stop the current session before opening notices."); return; }
             LegalNotices.open(this);
         });
 
@@ -309,6 +464,8 @@ public final class MainActivity extends Activity {
             pendingLabStart = false;
             if (missingPermission()) {
                 pendingStart = true;
+                pendingSourceChoice = sourceChoice();
+                controls();
                 requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO}, PERMS);
             } else prepare();
         });
@@ -316,44 +473,160 @@ public final class MainActivity extends Activity {
         stop.setOnClickListener(v -> reset("Stopped. No automatic restart."));
 
         preview.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) {}
-            @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
-            @Override public void surfaceDestroyed(SurfaceHolder h) {
-                if (engine != null) reset("Preview surface closed. Stream stopped.");
-            }
+            @Override public void surfaceCreated(SurfaceHolder h) { attachSessionPreview(); }
+            @Override public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) { attachSessionPreview(); }
+            @Override public void surfaceDestroyed(SurfaceHolder h) { if(streamService!=null)streamService.session().detachPreview(previewOwner); }
         });
         destination.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
-                if (creatorSetup == null || !canEditDestination()) return;
-                platformNote.setText(switch(mode()) {
-                    case KICK -> getString(R.string.kick_draft_platform_note);
-                    case TIKTOK -> "Experimental: eligible LIVE Center external encoder only. Set title, topic and cover there; secure URL required.";
-                    case LAB -> "Debug-only receiver on your trusted Wi-Fi network.";
-                    default -> "Specify an authorized secure RTMPS destination.";
-                });
-                creatorSetup.setVisibility(mode() == StreamPolicy.Mode.KICK || mode() == StreamPolicy.Mode.TIKTOK ? View.VISIBLE : View.GONE);
-                kickDraft.setVisibility(mode() == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
-                // A destination switch must not carry a previous platform's credentials.
-                if (DestinationVault.eligible(mode()))
-                    getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",mode().name()).apply();
-                DestinationVault.Destination savedDestination = vault.load(mode(),labAvailable);
-                LabDefaults defaults = mode() == StreamPolicy.Mode.LAB
-                    ? LabDefaults.validated(labAvailable,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY) : null;
-                server.setText(defaults != null ? defaults.server() : savedDestination == null ? "" : savedDestination.server());
-                key.setText(defaults != null ? defaults.key() : savedDestination == null ? "" : savedDestination.key());
-                quickLab.setVisibility(labAvailable && mode() == StreamPolicy.Mode.LAB ? View.VISIBLE : View.GONE);
-                if (mode() != StreamPolicy.Mode.LAB) pendingLabStart = false;
-                saveDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
-                forgetDestination.setVisibility(DestinationVault.eligible(mode()) ? View.VISIBLE : View.GONE);
-                if (engine != null && (state == State.PREVIEW || state == State.READY)) updatePreviewStats();
-                updateDeviceStatus();
+                if (position == destination.getSelectedItemPosition()) applyDestinationSelection();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        outputOrientation.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (!sessionView.active() && sessionView.output() == null && preview != null && preview.getParent() instanceof View slot) {
+                    slot.requestLayout();
+                }
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        sourcePicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                if (!sessionView.active() && !pendingStart) put(sourceInstruction());
                 controls();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
+        pattern.setOnCheckedChangeListener((view, checked) -> controls());
         setContentView(root);
-        put("Connect one camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source.");
+        applyDestinationSelection();
+        configureWorkspace();
+        put(sourceInstruction());
         controls();
+    }
+
+    private boolean portraitWorkspace() {
+        return getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private boolean chatVisible() {
+        return chat != null && destination != null && mode() == StreamPolicy.Mode.KICK &&
+            showChat && !showSetup;
+    }
+
+    private void configureWorkspace() {
+        if (chat == null || destination == null || settings == null) return;
+        boolean portrait = portraitWorkspace(), visible = chatVisible();
+        boolean kick = mode() == StreamPolicy.Mode.KICK;
+        // Changing a SurfaceView's dimensions can disturb the encoder. The layout
+        // is configured only while no engine owns it. During a session Show chat
+        // updates the content of an already reserved dock, not any parent/size.
+        if (!sessionView.active() || forcePreviewLayout) {
+            // Settings is a distinct idle-only screen. The monitor stays in the
+            // same parent; hiding it is allowed only before any engine owns it.
+            workspace.setOrientation(LinearLayout.VERTICAL);
+            monitor.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1f));
+            boolean settingsVisible = StudioHomePolicy.settingsVisible(showSetup,sessionView.active());
+            monitor.setVisibility(settingsVisible ? View.GONE : View.VISIBLE);
+            settings.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1f));
+            settings.setVisibility(settingsVisible ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams bodySlot = new LinearLayout.LayoutParams(-1,0,1f);
+            bodySlot.topMargin = dp(7);
+            bodySlot.bottomMargin = dp(7);
+            monitorBody.setLayoutParams(bodySlot);
+
+            boolean sideBySide = kick && !portrait;
+            monitorBody.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            if (sideBySide) {
+                previewFrame.setLayoutParams(new LinearLayout.LayoutParams(0,-1,1));
+                LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(0,-1,2.1f);
+                chatSlot.setMarginStart(dp(8));
+                chat.setLayoutParams(chatSlot);
+            } else if (portrait && kick) {
+                // Fixed portrait monitor slot even when chat is hidden. The
+                // SurfaceView never changes size when the chat changes visibility.
+                int screenDp = getResources().getConfiguration().screenHeightDp;
+                int previewDp = Math.max(90,Math.min(132,screenDp / 6));
+                previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(previewDp)));
+                LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(-1,0,1);
+                chatSlot.topMargin = dp(8);
+                chat.setLayoutParams(chatSlot);
+            } else previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
+            chat.setVisibility(kick && !showSetup ? View.VISIBLE : View.GONE);
+        }
+        boolean dockAvailable = chat.getVisibility() == View.VISIBLE;
+        chat.enabled(visible && dockAvailable && workspaceResumed);
+        chatToggle.setVisibility(kick ? View.VISIBLE : View.GONE);
+        chatToggle.setEnabled(!sessionView.active() || dockAvailable);
+        chatToggle.setText(visible && dockAvailable ? "Hide chat" : "Show chat");
+        chatToggle.setContentDescription(visible && dockAvailable ? "Hide Kick chat" : "Show Kick chat");
+        setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart));
+        setupToggle.setText(sessionView.active() ? "Settings locked" : "Settings");
+        setupToggle.setContentDescription(sessionView.active() ? "Stop before changing stream setup" : "Open stream settings");
+        syncSettingsBack();
+    }
+
+    private void syncSettingsBack() {
+        settingsBack.setEnabled(StudioHomePolicy.interceptsBack(workspaceResumed,showSetup,sessionView.active()));
+    }
+
+    private void closeSettings() {
+        if (sessionView.active()) return;
+        View focus = getCurrentFocus();
+        if (focus != null) {
+            android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(focus.getWindowToken(),0);
+            focus.clearFocus();
+        }
+        showSetup = false;
+        configureWorkspace();
+    }
+
+    private void editChatChannel() {
+        if (mode() != StreamPolicy.Mode.KICK) return;
+        EditText handle = field("Public Kick username",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        handle.setText(chat.channel());
+        handle.setSingleLine(true);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20),dp(8),dp(20),dp(4));
+        TextView description = studio.text("Read-only public chat. Never enter a password, token, or stream key.",13,SECONDARY);
+        form.addView(description);
+        addSpaced(form,handle,10);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Kick chat channel").setView(form)
+            .setNegativeButton("Cancel",null).setNeutralButton("Clear",(d,w) -> {
+                chat.clearChannel();
+                getSharedPreferences("wired-ui",MODE_PRIVATE).edit().remove("kickChatChannel").apply();
+            }).setPositiveButton("Use channel",null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            try {
+                String entered = handle.getText().toString();
+                if (key != null && entered.trim().equals(key.getText().toString().trim()))
+                    throw new IllegalArgumentException("A stream key is not a public channel.");
+                String value = KickChatPolicy.channel(entered);
+                chat.channel(value);
+                getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("kickChatChannel",value).apply();
+                dialog.dismiss();
+            } catch (IllegalArgumentException ex) { handle.setError(ex.getMessage()); }
+        }));
+        dialog.show();
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        configureWorkspace();
+    }
+
+    private StreamSourceChoice sourceChoice() {
+        int selected = sourcePicker == null ? -1 : sourcePicker.getSelectedItemPosition();
+        return selected < 0 || selected >= StreamSourceChoice.values().length
+            ? StreamSourceChoice.PHONE_BACK : StreamSourceChoice.values()[selected];
+    }
+    private String sourceInstruction() {
+        return sourceChoice() == StreamSourceChoice.USB
+            ? "Connect one external camera in USB Streaming (Sony) or Webcam mode (DJI), then tap Connect source."
+            : "Select a phone camera, then tap Connect source. No USB camera required.";
     }
 
     private int dp(float size) { return studio.dp(size); }
@@ -407,16 +680,25 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==NOTIFY_PERMISSION){put(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+            ?"Notifications enabled. Tap Go Live when ready.":"Broadcast requires the persistent Stop notification. Enable notifications in Android settings.");return;}
         if (code == PERMS && pendingStart) {
             pendingStart = false;
-            if (!missingPermission()) prepare();
-            else { pendingLabStart = false; put("Camera and microphone permission are required."); }
+            StreamSourceChoice requested = pendingSourceChoice;
+            pendingSourceChoice = null;
+            if (!missingPermission() && requested == sourceChoice()) { controls(); prepare(); }
+            else {
+                pendingLabStart = false;
+                put(missingPermission() ? "Camera and microphone permission are required. Tap Connect source to retry."
+                    : "Camera selection changed. Tap Connect source again.");
+                controls();
+            }
         }
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
-        if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || engine != null) return;
+        if (code != PICK_GRAPHIC || result != RESULT_OK || data == null || data.getData() == null || sessionView.active()) return;
         Uri uri = data.getData();
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -448,13 +730,54 @@ public final class MainActivity extends Activity {
         return b;
     }
 
+    private DestinationProfile selectedDestination() {
+        int index = destination.getSelectedItemPosition();
+        // A Spinner can briefly have no selected item while attaching. Presentation
+        // may show the first profile, but destinationReady rejects any send or save.
+        return DestinationProfile.selected(destinationProfiles,index<0 ? 0 : index);
+    }
+
     private StreamPolicy.Mode mode() {
-        return switch(destination.getSelectedItemPosition()) {
-            case 1 -> StreamPolicy.Mode.CUSTOM;
-            case 2 -> StreamPolicy.Mode.LAB;
-            case 3 -> StreamPolicy.Mode.TIKTOK;
-            default -> StreamPolicy.Mode.KICK;
-        };
+        if(sessionView.activeMode()!=null && (sessionView.state()==StreamSession.State.CONNECTING || sessionView.state()==StreamSession.State.PUBLISHING))return sessionView.activeMode();
+        return selectedDestination().mode();
+    }
+
+    private boolean destinationReady() {
+        int index = destination.getSelectedItemPosition();
+        return index >= 0 && index < destinationProfiles.size() && loadedDestination != null
+            && loadedDestination == DestinationProfile.selected(destinationProfiles,index).mode();
+    }
+
+    private void applyDestinationSelection() {
+        if (creatorSetup == null || !canEditDestination() || destination.getSelectedItemPosition()<0) return;
+        DestinationProfile profile = selectedDestination();
+        StreamPolicy.Mode selected = profile.mode();
+        if (loadedDestination == selected) return; // layout callbacks must not discard an edited key
+        loadedDestination = null;
+        platformNote.setText(profile.note());
+        if (selected == StreamPolicy.Mode.KICK) platformNote.setText(getString(R.string.kick_draft_platform_note) + " Public Kick chat is read-only in Studio.");
+        creatorSetup.setVisibility(profile.dashboard() != null ? View.VISIBLE : View.GONE);
+        creatorSetup.setText(profile.dashboard() == null ? "Open creator setup" : "Open " + profile.label().replace(" · experimental","") + " dashboard");
+        kickDraft.setVisibility(selected == StreamPolicy.Mode.KICK ? View.VISIBLE : View.GONE);
+        server.setHint(profile.serverHint());
+        // Clear both fields before loading the exact selected provider's envelope.
+        server.setText(""); key.setText("");
+        if (DestinationVault.eligible(selected))
+            getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putString("platform",selected.name()).apply();
+        DestinationVault.Destination saved = vault.load(selected,labAvailable);
+        LabDefaults defaults = selected == StreamPolicy.Mode.LAB
+            ? LabDefaults.validated(labAvailable,BuildConfig.WIRED_LAB_SERVER,BuildConfig.WIRED_LAB_KEY) : null;
+        server.setText(defaults != null ? defaults.server() : saved == null ? "" : saved.server());
+        key.setText(defaults != null ? defaults.key() : saved == null ? "" : saved.key());
+        loadedDestination = selected;
+        quickLab.setVisibility(labAvailable && selected == StreamPolicy.Mode.LAB ? View.VISIBLE : View.GONE);
+        if (selected != StreamPolicy.Mode.LAB) pendingLabStart = false;
+        saveDestination.setVisibility(DestinationVault.eligible(selected) ? View.VISIBLE : View.GONE);
+        forgetDestination.setVisibility(DestinationVault.eligible(selected) ? View.VISIBLE : View.GONE);
+        if (sessionView.active() && (sessionView.state() == StreamSession.State.PREVIEW || sessionView.state() == StreamSession.State.READY)) updatePreviewStats();
+        updateDeviceStatus();
+        configureWorkspace();
+        controls();
     }
 
     private void put(String message) {
@@ -462,74 +785,114 @@ public final class MainActivity extends Activity {
             headline.setText(message);
             headline.setContentDescription(message);
         }
+        if (settingsStatus != null && !message.contentEquals(settingsStatus.getText())) settingsStatus.setText(message);
     }
 
     private void renderMonitorBadge() {
-        switch (state) {
+        switch (sessionView.state()) {
             case IDLE -> studio.pill(monitorBadge, "STANDBY", SECONDARY, CONTROL);
             case PREVIEW -> studio.pill(monitorBadge, "PREPARING", AMBER, AMBER_SHADE);
             case READY -> studio.pill(monitorBadge, "PREVIEW", MINT, MINT_SHADE);
             case CONNECTING -> studio.pill(monitorBadge, "CONNECTING", AMBER, AMBER_SHADE);
             case PUBLISHING -> {
-                if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.AUDIO_DROPS)
+                if (sessionView.phoneFallbackActive())
+                    studio.pill(monitorBadge, "PHONE FALLBACK", AMBER, AMBER_SHADE);
+                else if (sessionView.cameraHolding())
+                    studio.pill(monitorBadge, "CAMERA RECONNECT", AMBER, AMBER_SHADE);
+                else if (sessionView.pressure() == NetworkPressureMonitor.Status.AUDIO_DROPS)
                     studio.pill(monitorBadge,getString(R.string.network_badge_audio_drops),AMBER,AMBER_SHADE);
-                else if (networkPressure != null && networkPressure.status() == NetworkPressureMonitor.Status.CONGESTED)
+                else if (sessionView.pressure() == NetworkPressureMonitor.Status.CONGESTED)
                     studio.pill(monitorBadge,getString(R.string.network_badge_pressure),AMBER,AMBER_SHADE);
-                else if (everSent) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
+                else if (sessionView.everSent()) studio.pill(monitorBadge, mode() == StreamPolicy.Mode.LAB ? "LAB FEED" : "SENDING", MINT, MINT_SHADE);
                 else studio.pill(monitorBadge, "INGEST READY", AMBER, AMBER_SHADE);
             }
             case STOPPED -> studio.pill(monitorBadge, "STOPPED", SECONDARY, CONTROL);
         }
     }
     private boolean canEditDestination() {
-        return state != State.CONNECTING && state != State.PUBLISHING;
+        return sessionView.state() != StreamSession.State.CONNECTING && sessionView.state() != StreamSession.State.PUBLISHING;
     }
     private void updatePreviewStats() {
-        stats.setText(activeSynthetic && mode() != StreamPolicy.Mode.LAB
+        stats.setText(sessionView.synthetic() && mode() != StreamPolicy.Mode.LAB
             ? "Synthetic preview: select Private Wi-Fi lab to publish."
-            : "Preview only. Nothing is being sent.");
+            : "Preview only · " + displayedOutput().resolutionLabel() + ". Nothing is being sent.");
         stats.setContentDescription(stats.getText());
     }
     private void controls() {
         renderMonitorBadge();
-        boolean idle = engine == null;
-        connect.setEnabled(idle);
-        checkUsb.setEnabled(idle);
+        boolean idle = !sessionView.active();
+        connect.setEnabled(streamService!=null && idle && !pendingStart);
+        setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(!idle,pendingStart));
+        checkUsb.setEnabled(idle && sourceChoice() == StreamSourceChoice.USB);
+        checkUsb.setVisibility(sourceChoice() == StreamSourceChoice.USB ? View.VISIBLE : View.GONE);
+        sourcePicker.setEnabled(idle && !pendingStart);
+        outputOrientation.setEnabled(idle && !pendingStart);
         creatorSetup.setEnabled(idle);
         kickDraft.setEnabled(idle);
         boolean editable = canEditDestination();
-        saveDestination.setEnabled(editable);
-        forgetDestination.setEnabled(editable);
-        go.setEnabled(state == State.READY && (!activeSynthetic || mode() == StreamPolicy.Mode.LAB));
-        quickLab.setEnabled(labAvailable && mode() == StreamPolicy.Mode.LAB && (idle || state == State.READY));
+        saveDestination.setEnabled(editable && destinationReady());
+        forgetDestination.setEnabled(editable && destinationReady());
+        go.setEnabled(destinationReady() && sessionView.state() == StreamSession.State.READY && (!sessionView.synthetic() || mode() == StreamPolicy.Mode.LAB));
+        quickLab.setEnabled(streamService!=null && labAvailable && mode() == StreamPolicy.Mode.LAB && ((idle && !pendingStart) || sessionView.state() == StreamSession.State.READY));
         stop.setEnabled(!idle);
         quality.setEnabled(idle);
         adaptive.setEnabled(idle);
+        labAdaptive.setEnabled(idle && labAvailable && mode() == StreamPolicy.Mode.LAB);
         overlay.setEnabled(idle);
         pickOverlay.setEnabled(idle);
         destination.setEnabled(editable);
         pattern.setEnabled(idle);
+        boolean wiredRecovery = labAvailable && sourceChoice() == StreamSourceChoice.USB && !pattern.isChecked();
+        keepCameraRecovery.setEnabled(idle && wiredRecovery);
+        keepCameraRecovery.setVisibility(wiredRecovery ? View.VISIBLE : View.GONE);
+        boolean phoneBeta = idle && wiredRecovery && PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode()) && PhoneFallbackBetaPolicy.canOffer(labAvailable,BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode(),sourceChoice(),pattern.isChecked(),keepCameraRecovery.isChecked(),
+            PhoneCameraSource.available(this,StreamSourceChoice.PHONE_BACK),android.os.Build.VERSION.SDK_INT);
+        if(phoneFallback!=null){phoneFallback.setEnabled(idle && !pendingStart && phoneBeta);
+            if(idle && !phoneBeta && phoneFallback.isChecked()) phoneFallback.setChecked(false);}
+        if (recoveryMicButton != null) {
+            recoveryMicButton.setVisibility(sessionView.micAvailable() ? View.VISIBLE : View.INVISIBLE);
+            recoveryMicButton.setEnabled(sessionView.micAvailable() && sessionView.state() == StreamSession.State.PUBLISHING);
+            if (sessionView.micAvailable()) recoveryMicButton.setText(sessionView.micMuted() ? "Resume microphone" : "Mute microphone");
+        }
         server.setEnabled(editable);
         key.setEnabled(editable);
         updateReliefControl();
+        reduceBitrate.setVisibility(sessionView.state() == StreamSession.State.PUBLISHING ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void quickStartLab() {
-        if (!labAvailable || mode() != StreamPolicy.Mode.LAB || (engine != null && state != State.READY)) return;
+        if (!labAvailable || !destinationReady() || mode() != StreamPolicy.Mode.LAB || (sessionView.active() && sessionView.state() != StreamSession.State.READY)) return;
         try { StreamPolicy.endpoint(StreamPolicy.Mode.LAB,server.getText().toString(),key.getText().toString(),labAvailable); }
         catch (IllegalArgumentException e) { put(e.getMessage()); return; }
-        if (state == State.READY) { requestStart(); return; }
+        if (sessionView.state() == StreamSession.State.READY) { requestStart(); return; }
         if (!preview.getHolder().getSurface().isValid()) { put("Wait for the preview to appear, then retry private test."); return; }
         pendingLabStart = true;
         if (missingPermission()) {
             pendingStart = true;
+            pendingSourceChoice = sourceChoice();
+            controls();
             requestPermissions(new String[]{Manifest.permission.CAMERA,Manifest.permission.RECORD_AUDIO},PERMS);
         } else prepare();
     }
 
+    private StreamPolicy.Output selectedOutput() {
+        return outputOrientation == null || outputOrientation.getSelectedItemPosition() != StreamPolicy.Output.PORTRAIT.ordinal()
+            ? StreamPolicy.Output.LANDSCAPE : StreamPolicy.Output.PORTRAIT;
+    }
+    private StreamPolicy.Output displayedOutput() { return sessionView.output() != null ? sessionView.output() : selectedOutput(); }
+
     private void prepare() {
-        if (engine != null || !preview.getHolder().getSurface().isValid()) { pendingLabStart = false; return; }
+        if (streamService == null || sessionView.active()) { pendingLabStart = false; return; }
+        if (showSetup || !preview.getHolder().getSurface().isValid() || preview.getWidth() <= 0 || preview.getHeight() <= 0) {
+            pendingLabStart = false; put("Wait for the home preview to appear, then tap Connect source."); return;
+        }
+        if (missingPermission()) { pendingLabStart = false; put("Camera and microphone permission are required. Tap Connect source to retry."); return; }
+        final StreamSourceChoice selectedSource = sourceChoice();
         final boolean synthetic = labAvailable && pattern.isChecked();
+        if (!synthetic && selectedSource.phone() && !PhoneCameraSource.available(this, selectedSource)) {
+            pendingLabStart = false;
+            put(selectedSource.label + " unavailable. Choose another camera and tap Connect source."); return;
+        }
         if (synthetic && mode() != StreamPolicy.Mode.LAB) {
             pendingLabStart = false; put("Select Private Wi-Fi lab to use synthetic video."); return;
         }
@@ -537,68 +900,32 @@ public final class MainActivity extends Activity {
         if (overlayMode == 2 && chosenImage == null) {
             pendingLabStart = false; put("Choose a custom graphic or select Overlay off."); return;
         }
-        final int g = ++generation;
-        activeSynthetic = synthetic;
-        try {
-            VideoSource source = synthetic ? new PatternSource(() -> ui.post(() -> ready(g, "Synthetic source ready (lab only).")))
-                : new UsbCameraSource(getApplicationContext(), ui, new UsbCameraSource.Observer() {
-                    @Override public void waiting(String message) { if (generation == g) put(message); }
-                    @Override public void ready(String message) { MainActivity.this.ready(g, message); }
-                    @Override public void lost(String message) { if (generation == g) reset(message + " Connect again to restart."); }
-                });
-            MicrophoneSource audio = new MicrophoneSource();
-            // Do not transmit microphone audio in a synthetic lab benchmark.
-            if (synthetic) audio.mute();
-            RtmpStream s = new RtmpStream(getApplicationContext(), checker(g), source, audio);
-            engine = s;
-            s.setVideoCodec(VideoCodec.H264);
-            s.getStreamClient().setLogs(false);
-            s.getStreamClient().setTlsHostVerification(true); // RTMPS must verify certificate hostname.
-            s.getStreamClient().setReTries(0);
-            int b = StreamPolicy.bitrate(quality.getSelectedItemPosition());
-            configuredBitrate = b;
-            if (!s.prepareVideo(StreamPolicy.WIDTH,StreamPolicy.HEIGHT,b,StreamPolicy.FPS,StreamPolicy.KEYFRAME_SECONDS,0)
-                || !s.prepareAudio(StreamPolicy.MIC_HZ,true,StreamPolicy.MIC_BITS)) {
-                reset("This device did not accept the 720p30 video or 48 kHz stereo audio settings."); return;
-            }
-            state = State.PREVIEW;
-            put(synthetic ? "Starting private lab pattern…" : "Waiting for a real USB camera frame…");
-            s.startPreview(preview,false);
-            if (overlayMode != 0) {
-                Bitmap graphic = overlayMode == 1 ? brandMark() : chosenImage.copy(Bitmap.Config.ARGB_8888, false);
-                ImageFilterRender filter = new ImageFilterRender();
-                float ratio = (float) graphic.getWidth() / graphic.getHeight();
-                float w = Math.min(21f, 20f * ratio * 9f / 16f);
-                float h = Math.min(20f, w * (16f / 9f) / ratio);
-                filter.setImage(graphic);
-                filter.setScale(w,h);
-                filter.setPosition(100f-w-3f,3f);
-                s.getGlInterface().setFilter(filter);
-            }
-            updatePreviewStats();
-            controls();
-            ui.postDelayed(() -> {
-                if (generation == g && state == State.PREVIEW)
-                    reset(source instanceof UsbCameraSource usb ? usb.timeoutMessage() : "No usable test frame arrived.");
-            }, 20_000);
-        } catch (RuntimeException ignored) {
-            reset("Could not start the preview or the encoder.");
+        if (portraitWorkspace()) {
+            showSetup = false;
+            configureWorkspace();
         }
+        final StreamPolicy.Output output=selectedOutput();
+        final boolean recover=selectedSource==StreamSourceChoice.USB && CameraRecovery.canArm(labAvailable,synthetic,keepCameraRecovery.isChecked());
+        Bitmap graphic=overlayMode==0?null:overlayMode==1?brandMark():chosenImage.copy(Bitmap.Config.ARGB_8888,false);
+        streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,
+            recover && labAvailable && PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode()) && phoneFallback.isChecked(),output,
+            StreamPolicy.bitrate(quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
 
-    private void ready(int g,String message) {
-        if (g != generation || state != State.PREVIEW) return;
-        state = State.READY;
-        put(message);
-        controls();
-        boolean startLab = pendingLabStart;
-        pendingLabStart = false;
-        if (startLab && labAvailable && mode() == StreamPolicy.Mode.LAB) requestStart();
-    }
+    /** Route the existing AudioRecord, not the encoder/stream. USB enumeration may lag video. */
+
+    private void toggleRecoveryMicrophone() { if(streamService!=null)streamService.session().toggleRecoveryMicrophone(); }
+
     private void requestStart() {
-        if (state != State.READY || engine == null) return;
+        if (sessionView.state() != StreamSession.State.READY || !sessionView.active()) return;
+        if (!destinationReady()) { put("Choose a destination and wait for its settings to load."); return; }
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            put("Allow notifications for the persistent broadcast Stop control, then tap Go Live again.");
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_PERMISSION);return;
+        }
+        if(streamService==null || !streamService.session().canLaunch(sessionView.generation())) { put("Wait for an actual camera preview before starting."); return; }
         final StreamPolicy.Mode m = mode();
-        if (activeSynthetic && m != StreamPolicy.Mode.LAB) {
+        if (sessionView.synthetic() && m != StreamPolicy.Mode.LAB) {
             put("Synthetic video may only be sent to the Private Wi-Fi lab."); return;
         }
         final String selectedServer = server.getText().toString();
@@ -606,161 +933,42 @@ public final class MainActivity extends Activity {
         final String path;
         try { path = StreamPolicy.endpoint(m, selectedServer,selectedKey,labAvailable); }
         catch (IllegalArgumentException error) { put(error.getMessage()); return; }
-        final int g = generation;
-        if (m == StreamPolicy.Mode.LAB) { launch(g,path); return; }
-        new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start broadcasting?")
-            .setMessage(m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends landscape video and microphone audio to your channel; TikTok may make it public immediately. Metadata and portrait quality are not yet verified." : getString(R.string.broadcast_privacy_confirmation))
+        final int g = sessionView.generation();
+        final boolean phoneConsentRequested=streamService.session().phoneFallbackRequested();
+        if(phoneConsentRequested && !PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,m)){
+            put("Phone fallback is restricted to the selected private test. Stop and reconnect before changing destination.");return;
+        }
+        if (m == StreamPolicy.Mode.LAB) {
+            if (!phoneConsentRequested) { launch(g,path,false); return; }
+            new AlertDialog.Builder(this).setTitle("Enable rear phone camera in this private test?")
+                .setMessage("If the wired camera disconnects during this broadcast, the rear phone camera may automatically send video, including while Studio is in the background. The persistent notification identifies this permission. Stop ends all camera use. No permission prompt opens in the background.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start private test",(d,w) -> {
+                    if(g==sessionView.generation() && mode()==StreamPolicy.Mode.LAB && activityResumed
+                        && selectedServer.equals(server.getText().toString()) && selectedKey.equals(key.getText().toString())) launch(g,path,true);
+                }).show(); return;
+        }
+        new AlertDialog.Builder(this).setTitle(m == StreamPolicy.Mode.TIKTOK ? "Start experimental TikTok LIVE?" : "Start " + selectedDestination().label() + " broadcast?")
+            .setMessage((m == StreamPolicy.Mode.TIKTOK ? "Only continue if the official LIVE Center grants your account external encoder access. This sends video and microphone audio to your channel; TikTok may make it public immediately. Destination support for the selected output is not independently verified." : getString(R.string.broadcast_privacy_confirmation))
+                + (m == StreamPolicy.Mode.YOUTUBE || m == StreamPolicy.Mode.TWITCH ? "\n\nThis sends to the selected secure dashboard ingest. Verify account eligibility and actual playback in the provider; Studio cannot verify public viewing or chat." : "")
+                + "\n\nOutput: " + displayedOutput().resolutionLabel() + ". Stop before changing orientation."
+                + (!sessionView.recover() ? "" : "\n\nExperimental recovery keeps the existing broadcast and microphone running on a reconnecting slate for up to 20 minutes. Use Mute microphone or Stop at any time. The USB camera microphone is preferred when available; the phone microphone is the fallback during recovery. Android controls the actual input route.")
+                + (!phoneConsentRequested ? "" : "\n\nEXPERIMENTAL OWNER PHONE CAMERA: If the USB camera disconnects, the rear phone camera may automatically send your surroundings to this destination, including while Studio is hidden or the screen is locked. Orientation and camera switching are not yet physically qualified. Verify in the private receiver first. The persistent notification identifies fallback; Stop ends all camera use. Continue only if you consent to this rear-camera broadcast."))
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Start broadcast",(dialog,which) -> {
-                if (g != generation || state != State.READY || mode() != m
-                    || activeSynthetic || !selectedServer.equals(server.getText().toString())
+                if (g != sessionView.generation() || sessionView.state() != StreamSession.State.READY || !destinationReady() || mode() != m
+                    || sessionView.synthetic() || !selectedServer.equals(server.getText().toString())
                     || !selectedKey.equals(key.getText().toString())) return;
                 // The explicit start also opts into the owner's requested local destination recall.
                 vault.save(m,selectedServer,selectedKey,labAvailable);
-                launch(g,path);
+                launch(g,path,phoneConsentRequested);
             }).show();
     }
-    private void launch(int g,String path) {
-        if (g != generation || engine == null || state != State.READY) return;
-        state = State.CONNECTING;
-        everSent = false;
-        reportedBitrate = 0;
-        queueBytes = -1;
-        queueStatsAt = -1;
-        networkPressure = new NetworkPressureMonitor();
-        requestedBitrate = configuredBitrate;
-        requestedFps = StreamPolicy.FPS;
-        sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
-        sessionDiagnostics.device(lastDeviceSnapshot);
-        controller = labAvailable && mode() == StreamPolicy.Mode.LAB && adaptive.isChecked()
-            ? new AdaptiveVideoBitrate(configuredBitrate) : null;
-        framePressure = controller == null ? null : new AdaptiveFramePressure();
-        put("Connecting. Not live yet.");
-        controls();
-        try { engine.startStream(path); } catch (RuntimeException ignored) { reset("Could not start the stream."); return;}
-        ui.postDelayed(() -> {
-            if (generation == g && state == State.CONNECTING) reset("No ingest confirmation. Stream stopped.");
-        }, 12_000);
+    private void launch(int g,String path,boolean phoneFallbackConfirmed) {
+        if(streamService==null || !activityResumed) { put("Return to the visible Studio before starting."); return; }
+        streamService.launchVisible(g,path,mode(),adaptive.isChecked(),labAvailable && mode()==StreamPolicy.Mode.LAB && labAdaptive.isChecked(),phoneFallbackConfirmed);
     }
 
-    private ConnectChecker checker(int g) {
-        return new ConnectChecker() {
-            @Override public void onConnectionStarted(String ignored) {}
-            @Override public void onConnectionSuccess() {
-                ui.post(() -> {
-                    if (g != generation || state != State.CONNECTING) return;
-                    state = State.PUBLISHING;
-                    // The encoder may have started before RTMP publish acceptance. Ask for
-                    // a fresh IDR now instead of waiting for the next two-second GOP.
-                    try { engine.requestKeyframe(); } catch (RuntimeException ignored) {
-                        // Some hardware encoders ignore explicit requests; the fixed GOP
-                        // and existing bounded video watchdog remain the fallback.
-                    }
-                    lastVideoPackets = 0;
-                    lastVideoAt = android.os.SystemClock.elapsedRealtime();
-                    put("Ingest connected. Waiting for video packets.");
-                    controls();
-                    readMetrics(g);
-                });
-            }
-            @Override public void onConnectionFailed(String ignored) {
-                ui.post(() -> { if (g == generation) reset("Ingest connection failed or dropped. No automatic restart."); });
-            }
-            @Override public void onNewBitrate(long bitrate) {
-                ui.post(() -> {
-                    if (g != generation) return;
-                    reportedBitrate = bitrate;
-                    if (sessionDiagnostics != null) sessionDiagnostics.throughput(bitrate);
-                });
-            }
-            @Override public void onStreamingStats(StreamingStatsReport report) {
-                final long sampleAt = android.os.SystemClock.elapsedRealtime();
-                ui.post(() -> {
-                    if (g != generation || state != State.PUBLISHING || engine == null || sampleAt < queueStatsAt) return;
-                    queueBytes = report.getQueueBytesOut();
-                    queueStatsAt = sampleAt;
-                    if (sessionDiagnostics != null) sessionDiagnostics.queue(queueBytes);
-                    if (controller == null) return;
-                    int next = controller.update(report);
-                    try {
-                        // The codec method has no positive acknowledgement; report this as a requested target.
-                        if (next != requestedBitrate) {
-                            engine.setVideoBitrateOnFly(next);
-                            requestedBitrate = next;
-                        }
-                        if (framePressure != null) {
-                            var c = engine.getStreamClient();
-                            int cadence = framePressure.update(queueBytes,requestedBitrate,c.getDroppedVideoFrames(),c.getDroppedAudioFrames());
-                            if (cadence != requestedFps) {
-                                engine.getGlInterface().forceFpsLimit(cadence);
-                                requestedFps = cadence;
-                            }
-                        }
-                    } catch (RuntimeException ignored) {
-                        controller = null;
-                        framePressure = null;
-                        put("Bitrate adaptation unavailable on this encoder; continuing at last setting.");
-                    } finally {
-                        if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate, requestedFps);
-                    }
-                });
-            }
-            @Override public void onDisconnect() {
-                ui.post(() -> { if (g == generation) reset("Ingest disconnected. No automatic restart."); });
-            }
-            @Override public void onAuthError() {
-                ui.post(() -> { if (g == generation) reset("Ingest rejected access. Check the server URL and stream key."); });
-            }
-            @Override public void onAuthSuccess() {}
-        };
-    }
-
-    private void readMetrics(int g) {
-        if (g != generation || state != State.PUBLISHING || engine == null) return;
-        var client = engine.getStreamClient();
-        long sent = client.getSentVideoFrames();
-        long dropped = client.getDroppedVideoFrames();
-        long droppedAudio = client.getDroppedAudioFrames();
-        if (sessionDiagnostics != null) sessionDiagnostics.packets(sent, client.getSentAudioFrames(),
-            dropped, droppedAudio);
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (networkPressure != null) {
-            var previous = networkPressure.status();
-            var current = networkPressure.observe(now,queueStatsAt,queueBytes,requestedBitrate,dropped,droppedAudio);
-            if (sessionDiagnostics != null) sessionDiagnostics.networkPressure(current);
-            if (previous != current) renderMonitorBadge();
-        }
-        updateReliefControl();
-        if (sent > lastVideoPackets) { lastVideoPackets = sent; lastVideoAt = now; }
-        if (now - lastVideoAt > 7000) { reset("No video packets for seven seconds. Stream stopped safely."); return; }
-        if (sent > 0 && !everSent) {
-            everSent = true;
-            renderMonitorBadge();
-            put(mode() == StreamPolicy.Mode.LAB ? "Publishing to private lab." : "Video sent to ingest. Check the platform for public playback.");
-        }
-        stats.setText((reportedBitrate / 1000) + " kb/s up  ·  " + sent + " sent  ·  "
-            + dropped + " dropped\nTarget: " + (requestedBitrate / 1000)
-            + " kb/s  ·  Queue: " + (queueBytes < 0 || networkPressure == null || networkPressure.estimatedQueueMs() < 0
-                ? "—" : queueBytes / 1024 + " KiB") + "  ·  FPS cap: " + requestedFps
-            + "  ·  " + getString(pressureText()));
-        stats.setContentDescription(stats.getText());
-        ui.postDelayed(() -> readMetrics(g),1000);
-    }
-    private int pressureText() {
-        if (networkPressure == null) return R.string.network_status_unknown;
-        return switch (networkPressure.status()) {
-            case UNKNOWN -> R.string.network_status_unknown;
-            case CLEAR -> R.string.network_status_clear;
-            case CONGESTED -> R.string.network_status_pressure;
-            case AUDIO_DROPS -> R.string.network_status_audio_drops;
-        };
-    }
-    private int reliefTarget() {
-        // The private adaptive experiment owns its own bitrate and frame
-        // pressure changes. Never race it with a manual lower-target request.
-        if (state != State.PUBLISHING || engine == null || controller != null || networkPressure == null) return 0;
-        return networkPressure.lowerTarget(android.os.SystemClock.elapsedRealtime(),requestedBitrate);
-    }
+    private int reliefTarget() { return sessionView.reliefTarget(); }
     private void updateReliefControl() {
         if (reduceBitrate == null) return;
         int target = reliefTarget();
@@ -769,45 +977,8 @@ public final class MainActivity extends Activity {
             : getString(R.string.network_reduce_video_bitrate);
         if (!label.contentEquals(reduceBitrate.getText())) reduceBitrate.setText(label);
     }
-    private void lowerVideoBitrate() {
-        int target = reliefTarget();
-        if (target <= 0 || networkPressure == null || engine == null) return;
-        try {
-            // RootEncoder's request has no positive hardware acknowledgment.
-            // No reconnect, audio modification or encoded packet deletion.
-            engine.setVideoBitrateOnFly(target);
-            requestedBitrate = target;
-            networkPressure.requested(android.os.SystemClock.elapsedRealtime());
-            if (sessionDiagnostics != null) sessionDiagnostics.request(requestedBitrate,requestedFps);
-            put(getString(R.string.network_lower_requested,target / 1000));
-        } catch (RuntimeException ignored) {
-            networkPressure.codecUnavailable();
-            put(getString(R.string.network_lower_failed));
-        }
-        updateReliefControl();
-    }
-    private void reset(String message) {
-        ++generation; // Late callbacks cannot revive a previous stream.
-        if (sessionDiagnostics != null) sessionDiagnostics.finish(android.os.SystemClock.elapsedRealtime());
-        RtmpStream old = engine;
-        engine = null;
-        controller = null;
-        framePressure = null;
-        networkPressure = null;
-        queueStatsAt = -1;
-        state = State.STOPPED;
-        activeSynthetic = false;
-        pendingLabStart = false;
-        pendingStart = false;
-        if (old != null) {
-            try { if (old.isStreaming()) old.stopStream(); } catch (RuntimeException ignored) {}
-            try { old.release(); } catch (RuntimeException ignored) {}
-        }
-        stats.setText("");
-        stats.setContentDescription(null);
-        put(message);
-        controls();
-    }
+    private void lowerVideoBitrate() { if(streamService!=null)streamService.session().lowerVideoBitrate(); }
+    private void reset(String message) { if (streamService != null) streamService.session().reset(message); else put(message); }
     private void updateDeviceStatus() {
         if (lastDeviceSnapshot == null) return;
         DeviceReadiness.Alert alert = DeviceReadiness.alert(lastDeviceSnapshot, mode() == StreamPolicy.Mode.LAB);
@@ -854,16 +1025,71 @@ public final class MainActivity extends Activity {
         return getString(R.string.device_status, getString(link), battery, getString(heat));
     }
 
-    @Override protected void onStart() {
-        super.onStart();
-        ui.removeCallbacks(pollDeviceStatus);
-        pollDeviceStatus.run();
+    private void attachSessionPreview() {
+        if(streamService!=null && workspaceResumed && preview.getHolder().getSurface().isValid())
+            streamService.session().attachPreview(previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
-
+    private void onSessionView(StreamSession.View next) {
+        StreamSession.View old=sessionView; sessionView=next;
+        var feedback=fallbackFeedback.update(new FallbackFeedback.Snapshot(next.generation(),
+            next.state()==StreamSession.State.PUBLISHING,next.cameraHolding(),next.phoneFallbackActive()),
+            activityResumed && workspaceResumed);
+        if(feedback!=FallbackFeedback.Event.NONE && fallbackFeedbackBanner!=null){
+            fallbackFeedbackBanner.setText(switch(feedback){
+                case RECONNECTING -> "USB camera reconnecting • same broadcast";
+                case PHONE_PRESENTED -> "Rear phone camera active • same broadcast";
+                case USB_RESTORED -> "USB camera restored • same broadcast";
+                default -> "";
+            });
+            fallbackFeedbackBanner.setVisibility(View.VISIBLE);
+            ui.removeCallbacks(clearFallbackFeedback);ui.postDelayed(clearFallbackFeedback,3500);
+        }
+        if(next.state()!=StreamSession.State.PUBLISHING){ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();}
+        if(next.state()==StreamSession.State.STOPPED && old.active()) {
+            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=false;
+            if(phoneFallback!=null)phoneFallback.setChecked(false);
+            if(chat!=null)chat.enabled(false);
+        }
+        if(!next.message().isEmpty())put(next.message());
+        if(next.state()==StreamSession.State.PUBLISHING && !next.monitorSummary().isEmpty()){
+            if(!next.monitorSummary().contentEquals(stats.getText()))stats.setText(next.monitorSummary());
+            // Expand terse screen labels into full accessible descriptions.
+            stats.setContentDescription(next.monitorSummary()
+                .replace("V drops","video packets dropped").replace("A drops","audio packets dropped"));
+        }else if(next.state()==StreamSession.State.STOPPED || next.state()==StreamSession.State.CONNECTING){
+            stats.setText("");stats.setContentDescription("");
+        }
+        configureWorkspace();controls();
+        if(old.state()!=StreamSession.State.READY && next.state()==StreamSession.State.READY && pendingLabStart && workspaceResumed) {
+            pendingLabStart=false;ui.post(() -> { if(workspaceResumed && mode()==StreamPolicy.Mode.LAB)requestStart(); });
+        }
+        if(preview.getParent() instanceof View slot && old.output()!=next.output())slot.requestLayout();
+    }
+    private final android.content.ServiceConnection streamConnection=new android.content.ServiceConnection() {
+        @Override public void onServiceConnected(android.content.ComponentName name,android.os.IBinder binder) {
+            if(!workspaceResumed)return;
+            streamService=((StreamForegroundService.LocalBinder)binder).service();
+            forcePreviewLayout=true;
+            if(streamService.session().activeBroadcast()) showSetup=false;
+            fallbackFeedback.reset();
+            streamService.attachListener(sessionListener);
+            streamService.session().visible(activityResumed);
+            forcePreviewLayout=false;
+            attachSessionPreview();
+        }
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {streamService=null;onSessionView(StreamSession.View.idle());}
+    };
+    @Override protected void onStart() {
+        super.onStart();workspaceResumed=true;configureWorkspace();
+        serviceBound=bindService(new Intent(this,StreamForegroundService.class),streamConnection,BIND_AUTO_CREATE);
+        ui.removeCallbacks(pollDeviceStatus);pollDeviceStatus.run();
+    }
+    @Override protected void onResume(){super.onResume();activityResumed=true;if(streamService!=null)streamService.session().visible(true);}
+    @Override protected void onPause(){activityResumed=false;ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();if(streamService!=null)streamService.session().visible(false);super.onPause();}
     @Override protected void onStop() {
-        ui.removeCallbacks(pollDeviceStatus);
-        pendingLabStart = false;
-        if (engine != null) reset("App left the foreground. Stream stopped.");
+        workspaceResumed=false;syncSettingsBack();if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
+        if(streamService!=null){streamService.detachListener(sessionListener);streamService.session().detachPreview(previewOwner);streamService=null;}
+        if(serviceBound){unbindService(streamConnection);serviceBound=false;}
         super.onStop();
     }
 }

@@ -5,3 +5,8 @@ gradlew text eol=lf
 
 # Preserve exact upstream SLF4J license bytes (including final blank line).
 licenses/SLF4J-2.0.18-LICENSE.txt whitespace=-blank-at-eof
+
+# Exact signed-off vendor source patch bytes (including upstream patch context).
+docs/patches/uvc15-owner/action6-uvc15.patch -text whitespace=-blank-at-eol,-blank-at-eof
+docs/patches/uvc15-owner/generic-mjpeg/strict-iso-mjpeg.patch -text whitespace=-blank-at-eol,-blank-at-eof
+docs/patches/uvc15-owner/diagnostics/diagnostics.patch -text whitespace=-blank-at-eol,-blank-at-eof

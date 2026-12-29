@@ -1,9 +1,29 @@
 package com.pocketroar.wired;
 
 import java.util.Locale;
+import java.util.ArrayDeque;
 
 /** Fixed-space, UI-thread-only, process-local summary. Accepts no destination or identifying strings. */
 final class SessionDiagnostics {
+    // Immutable labels only, no addresses, raw errors, route IDs, device names or URLs.
+    enum Event {
+        CONNECT_REQUESTED("Connecting to ingest"), INGEST_CONNECTED("Ingest accepted"),
+        FIRST_VIDEO_SENT("First video packets sent"), USB_RECONNECTING("Reconnect slate submitted"),
+        USB_RESTORED("USB image submitted"), PHONE_FALLBACK("Rear phone image submitted"),
+        PHONE_RETIRED("Rear camera released"), SOURCE_LOST("Camera input lost"),
+        USB_PERMISSION_DENIED("USB permission denied"), RECOVERY_EXPIRED("Camera recovery ended"),
+        OUTPUT_FAILED("Camera/slate output failed"), INGEST_FAILED("Ingest connection failed"),
+        INGEST_DISCONNECTED("Ingest disconnected"), INGEST_REJECTED("Ingest authorization rejected"),
+        INGEST_TIMEOUT("Ingest confirmation timed out"), VIDEO_TIMEOUT("Video packet watchdog stopped stream"),
+        STOPPED("Session ended");
+        final String label;
+        Event(String label) { this.label=label; }
+    }
+    static final int MAX_ACTIVITY_EVENTS=12;
+    private record Entry(long at,Event event) {}
+    private final ArrayDeque<Entry> activity=new ArrayDeque<>(MAX_ACTIVITY_EVENTS);
+    private long lastActivityAt=-1, earlierEvents=0;
+    private String activityText="";
     private static final class Counter {
         private long sum;
         private long previous;
@@ -99,8 +119,31 @@ final class SessionDiagnostics {
         batterySaverKnown = true;
     }
 
+    void event(long now, Event event) {
+        if (stop >= 0 || now < start || now < lastActivityAt || event == null) return;
+        // Retry polls/callback repeats must not flood the short history.
+        if (activity.peekLast()!=null && activity.peekLast().event()==event) return;
+        if (activity.size()==MAX_ACTIVITY_EVENTS) {
+            activity.removeFirst();earlierEvents=add(earlierEvents,1);
+        }
+        activity.addLast(new Entry(now,event));lastActivityAt=now;
+        // Cache only at actual transitions, not on each UI or telemetry refresh.
+        StringBuilder rows=new StringBuilder("\n\nRecent session activity (local)");
+        if (earlierEvents>0) rows.append("\n").append(earlierEvents).append(" earlier events omitted");
+        for (Entry entry:activity) {
+            long seconds=(entry.at()-start)/1000;
+            rows.append("\n").append(String.format(Locale.ROOT,"%d:%02d:%02d",
+                seconds/3600,seconds/60%60,seconds%60)).append(" · ").append(entry.event().label);
+        }
+        activityText=rows.toString();
+    }
+
     void finish(long now) {
-        if (stop < 0) stop = Math.max(start, now);
+        if (stop < 0) {
+            long end=Math.max(Math.max(start,lastActivityAt),now);
+            event(end,Event.STOPPED);
+            stop=end;
+        }
     }
 
     String describe(long now) {
@@ -120,6 +163,7 @@ final class SessionDiagnostics {
             + "\nBattery: " + (batteryStart < 0 ? "—" : batteryStart + "% → " + batteryLast + "%")
             + "\nPower: " + label(charging) + " • " + change(charging, powerChanges, "changes")
             + "\nBattery saver: " + (!batterySaverKnown ? "—" : (batterySaver ? "on" : "off") + " • " + saverChanges + " changes")
+            + activityText
             + "\n\nSnapshot from local samples. Packet counts do not confirm viewer playback.";
     }
 

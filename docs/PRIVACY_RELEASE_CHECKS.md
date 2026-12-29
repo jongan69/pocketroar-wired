@@ -22,7 +22,10 @@ Source baseline c1e35c5 plus the policy link and release-qualified log redaction
   guards against unintended high-risk permissions and debug configuration.
 - MainActivity's only app-directed network paths observed are the manually
   selected RTMPS ingest (RootEncoder), official creator dashboard via ACTION_VIEW,
-  and the new explicitly selected privacy website. No developer backend,
+  the explicitly selected privacy website, and the optional user-configured public
+  Kick browser chat dock. Chat receives the public handle and ordinary web request metadata only,
+  with cookies and persistent DOM storage disabled; app credentials, media, login and posting are not
+  supplied to the dock. Provider-rendered web resources may issue normal HTTPS requests. No developer backend,
   tracker, advertising integration, account linking or automatic metadata
   API call was found in application-owned production source. User-selected
   media can be composited into the stream; connection credentials and normal
@@ -64,7 +67,8 @@ Source baseline c1e35c5 plus the policy link and release-qualified log redaction
    capture with **disposable** data: observe idle, permission denial,
    preview, local metadata Save, Save/Forget, policy-link cancellation,
    authorized private ingest start/stop, and provider connection/auth
-   failure. Attribute packets by app/process rather than other OS traffic.
+   failure, and Show chat/Hide chat with a disposable public channel. Verify that hiding chat
+   releases web content while the preview and broadcast remain intact. Attribute packets by app/process rather than other OS traffic.
    The official dashboard and policy are external browser requests only
    after explicit selection. Do not use real credentials or public media.
 3. Force an ingest rejection containing a disposable sentinel string on

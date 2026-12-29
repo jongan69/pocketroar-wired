@@ -27,9 +27,8 @@ public final class WifiLabDeviceTest {
             inst.runOnMainSync(() -> {
                 List<View> all = new ArrayList<>();
                 collect(a.getWindow().getDecorView(), all);
+                DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(a),"Private Wi-Fi lab");
                 for (View v : all) {
-                    if (v instanceof Spinner s && s.getCount()>=3 &&
-                        "Private Wi-Fi lab".equals(s.getItemAtPosition(2))) s.setSelection(2);
                     if (v instanceof CheckBox box) box.setChecked(true);
                 }
             });

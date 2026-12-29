@@ -14,7 +14,7 @@ import static org.junit.Assert.*;
 
 /** Real preview lifecycle; never starts a stream or saves test credentials. */
 public final class PreviewSettingsDeviceTest {
-    @Test public void destinationCanChangeDuringPreviewButSyntheticCannotPublishPublicly() {
+    @Test public void settingsLockedDuringPreviewAndSyntheticCannotPublishPublicly() {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         MainActivity a = (MainActivity) inst.startActivitySync(new Intent(inst.getTargetContext(),
             MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -22,11 +22,23 @@ public final class PreviewSettingsDeviceTest {
         try {
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
+                button(a,"Settings").performClick();
                 initial[0] = platform(a).getSelectedItemPosition();
-                platform(a).setSelection(2);
-                view(a,CheckBox.class).setChecked(true);
+                DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
+                views(a).stream().filter(v -> v instanceof CheckBox c && c.getText().toString().contains("Synthetic video"))
+                    .map(v -> (CheckBox)v).findFirst().orElseThrow().setChecked(true);
+                assertTrue("Idle settings own the lifecycle-bound Back callback",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
+                a.getOnBackPressedDispatcher().onBackPressed();
+                assertFalse("Home must delegate Back to Android",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
             });
-            inst.waitForIdleSync();
+            long homeDeadline=SystemClock.uptimeMillis()+8_000;boolean[] home={false};
+            while(SystemClock.uptimeMillis()<homeDeadline&&!home[0]){
+                inst.waitForIdleSync();inst.runOnMainSync(()->home[0]=button(a,"Connect source").isShown()&&button(a,"Connect source").isEnabled());
+                if(!home[0])SystemClock.sleep(100);
+            }
+            assertTrue("Home preview available",home[0]);
             inst.runOnMainSync(() -> button(a,"Connect source").performClick());
             long until = SystemClock.uptimeMillis()+18_000;
             boolean[] ready = {false};
@@ -36,24 +48,27 @@ public final class PreviewSettingsDeviceTest {
             }
             assertTrue("Synthetic preview became ready",ready[0]);
             inst.runOnMainSync(() -> {
-                assertTrue(platform(a).isEnabled());
+                assertFalse("Settings hidden while preview owns the camera",platform(a).isShown());
+                assertFalse(button(a,"Settings locked").isEnabled());
+                assertFalse("Active preview must not intercept Back as settings",
+                    a.getOnBackPressedDispatcher().hasEnabledCallbacks());
                 assertTrue(button(a,"Stop").isEnabled());
                 assertFalse(button(a,"Connect source").isEnabled());
                 assertFalse(button(a,"Choose graphic").isEnabled());
-                platform(a).setSelection(0);
+                DestinationSelectionTestSupport.choose(platform(a),"Kick");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
-                assertTrue(button(a,"Save").isEnabled());
-                assertTrue(button(a,"Forget").isEnabled());
+                assertFalse(button(a,"Save").isShown());
+                assertFalse(button(a,"Forget").isShown());
                 assertFalse(button(a,"Go live").isEnabled());
                 List<EditText> fields = views(a).stream().filter(v -> v instanceof EditText)
                     .map(v -> (EditText)v).collect(java.util.stream.Collectors.toList());
                 assertEquals(2,fields.size());
-                assertTrue(fields.stream().allMatch(View::isEnabled));
+                assertTrue(fields.stream().noneMatch(View::isShown));
                 fields.get(0).setText("rtmps://placeholder.invalid");
                 fields.get(1).setText("preview_test_only");
-                platform(a).setSelection(2);
+                DestinationSelectionTestSupport.choose(platform(a),"Private Wi-Fi lab");
             });
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
@@ -61,15 +76,14 @@ public final class PreviewSettingsDeviceTest {
                 assertFalse(button(a,"Connect source").isEnabled());
                 assertTrue(button(a,"Stop").isEnabled());
                 button(a,"Stop").performClick();
-                assertTrue(button(a,"Connect source").isEnabled());
+                assertFalse(button(a,"Stop").isEnabled());
                 platform(a).setSelection(initial[0]);
             });
             inst.waitForIdleSync();
         } finally { inst.runOnMainSync(a::finish); }
     }
     private static Spinner platform(MainActivity a) {
-        return views(a).stream().filter(v -> v instanceof Spinner).map(v -> (Spinner)v)
-            .filter(s -> s.getCount()==4 && "Kick".equals(s.getItemAtPosition(0))).findFirst().orElseThrow();
+        return DestinationSelectionTestSupport.platform(a);
     }
     private static Button button(MainActivity a,String label) {
         return views(a).stream().filter(v -> v instanceof Button).map(v -> (Button)v)

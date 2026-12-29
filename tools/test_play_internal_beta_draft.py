@@ -30,12 +30,9 @@ ENV = {"GITHUB_REPOSITORY": "jongan69/pocketroar-wired", "GITHUB_REF": "refs/hea
        "PLAY_BETA_CONSOLE_EXCLUSIVE": "true", "PLAY_INTERNAL_BETA_DRAFT_ENABLED": "true",
        "PLAY_INTERNAL_BETA_OBSERVE_ENABLED": "true",
        "PLAY_UPLOAD_CERT_SHA256": REAL_CONFIG["bootstrap"]["uploadCertificateSha256"]}
-MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pocketroar.wired" android:versionCode="3" android:versionName="0.1.1-internal">
-<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
-<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>
-<uses-feature android:name="android.hardware.usb.host" android:required="true"/>
-<application android:label="PocketRoar Wired" android:allowBackup="false" android:usesCleartextTraffic="false"/>
-</manifest>"""
+from play_manifest_test_fixture import XML as DUAL_SOURCE_MANIFEST
+MANIFEST = DUAL_SOURCE_MANIFEST.replace('android:versionCode="2" android:versionName="1.0.0"',
+    'android:versionCode="3" android:versionName="0.1.1-internal"')
 
 
 def approved_config():

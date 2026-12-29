@@ -23,3 +23,17 @@ The full LGPL 2.1 license is bundled at licenses/libusb-LGPL-2.1.txt.
 If you cannot obtain the corresponding source through these links or require
 a copy, contact the app publisher: jongprofile@gmail.com. Source distribution
 and availability must be maintained with any future binary distribution.
+
+HELD SECONDARY NATIVE ENGINEERING CANDIDATE (not approved for distribution):
+The original AAR above remains the default. An explicitly selected local
+unsigned all-ABI candidate has SHA-256:
+11f420a729327c2e8a4f3472a29e45433730a85c4187eeeb689eb85f2d114c21
+It uses the same exact corresponding SDK revision and three sequential source
+patches available in this public app source:
+https://github.com/jongan69/pocketroar-wired/tree/77f827ef484b5f399e97fa79374ef1943f38472a/docs/patches/uvc15-owner
+The eight changed shared objects are libuvc and libUVCCamera on the four
+ABIs. All four LGPL libusb shared objects and the remaining original archive
+members are byte-identical. See the bundled recipient rebuild instructions
+for source build and repackaging; the held candidate is not a shipping
+authorization. Independent recipient replacement and actual runtime/physical
+qualification must precede any binary distribution.

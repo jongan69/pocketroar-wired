@@ -10,7 +10,24 @@ final class StreamPolicy {
     static final int KEYFRAME_SECONDS = 2;
     static final int MIC_HZ = 48000;
     static final int MIC_BITS = 128000;
-    enum Mode { KICK, CUSTOM, LAB, TIKTOK }
+    /** Immutable per-preview/broadcast encoder format. RootEncoder takes the
+     * landscape base dimensions plus rotation, swaps the actual codec size at 90/270. */
+    enum Output {
+        LANDSCAPE("Landscape · 1280×720", 0), PORTRAIT("Portrait · 720×1280", 90);
+        final String label;
+        private final int rotation;
+        Output(String label, int rotation) { this.label = label; this.rotation = rotation; }
+        int rotation() { return rotation; }
+        boolean portrait() { return rotation == 90; }
+        int width() { return portrait() ? HEIGHT : WIDTH; }
+        int height() { return portrait() ? WIDTH : HEIGHT; }
+        boolean acceptsBaseSource(int width, int height, int fps, int rotation) {
+            return width == WIDTH && height == HEIGHT && fps == FPS && rotation == this.rotation;
+        }
+        String resolutionLabel() { return width() + "×" + height() + " · " + FPS + " fps"; }
+    }
+
+    enum Mode { KICK, CUSTOM, LAB, TIKTOK, YOUTUBE, TWITCH }
 
     private StreamPolicy() {}
 
@@ -74,6 +91,27 @@ final class StreamPolicy {
             int port = uri.getPort();
             if (port != -1 && port != 443)
                 throw new IllegalArgumentException("Kick's RTMPS ingest uses port 443.");
+            return "rtmps://" + h + ":443/app/" + keyValue;
+        }
+        if (mode == Mode.YOUTUBE || mode == Mode.TWITCH) {
+            String platform = mode == Mode.YOUTUBE ? "YouTube" : "Twitch";
+            if (!"rtmps".equalsIgnoreCase(scheme))
+                throw new IllegalArgumentException(platform + " requires a secure rtmps:// server URL.");
+            if (uri.getPort() != -1 && uri.getPort() != 443)
+                throw new IllegalArgumentException(platform + " secure ingest uses port 443.");
+            if (mode == Mode.YOUTUBE) {
+                // Google requires the secure URL supplied by Live Control Room and port 443.
+                // OBS's public primary template is /live2; backup query handling is not qualified.
+                if (!h.equals("a.rtmps.youtube.com") || !("/live2".equals(path) || "/live2/".equals(path)))
+                    throw new IllegalArgumentException("Copy the primary secure Stream URL from YouTube Live Control Room (lock icon), without the key.");
+                return "rtmps://" + h + ":443/live2/" + keyValue;
+            }
+            // Twitch's documented secure default and regional templates. Host families overlap
+            // Kick; this explicit mode is the user's choice, never inferred from the hostname.
+            boolean twitchHost = h.equals("ingest.global-contribute.live-video.net")
+                || h.matches("[a-z][a-z0-9-]{0,62}\\.contribute\\.live-video\\.net");
+            if (!twitchHost || !("/app".equals(path) || "/app/".equals(path)))
+                throw new IllegalArgumentException("Copy an official secure Twitch ingest server URL ending in /app, without the key.");
             return "rtmps://" + h + ":443/app/" + keyValue;
         }
         if (path == null || !path.matches("/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?"))

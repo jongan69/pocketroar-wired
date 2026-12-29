@@ -15,20 +15,22 @@ import com.pedro.encoder.input.sources.video.VideoSource;
 // Debug-only producer. Not selectable outside the private-network lab mode.
 final class PatternSource extends VideoSource {
     private final Runnable first;
+    private final StreamPolicy.Output output;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private HandlerThread worker;
     private volatile boolean active;
     private Runnable cleanup;
 
-    PatternSource(Runnable first) { this.first = first; }
-    @Override public boolean create(int w,int h,int fps,int rotation) { return w == 1280 && h == 720 && fps == 30; }
-    @Override public OrientationConfig getOrientationConfig() { return new OrientationConfig(0,false,OrientationForced.LANDSCAPE); }
+    PatternSource(Runnable first) { this(first, StreamPolicy.Output.LANDSCAPE); }
+    PatternSource(Runnable first, StreamPolicy.Output output) { this.first = first; this.output = java.util.Objects.requireNonNull(output); }
+    @Override public boolean create(int w,int h,int fps,int rotation) { return output.acceptsBaseSource(w,h,fps,rotation); }
+    @Override public OrientationConfig getOrientationConfig() { return output.portrait() ? new OrientationConfig(0,true,OrientationForced.NONE) : new OrientationConfig(0,false,OrientationForced.LANDSCAPE); }
     @Override public boolean isRunning() { return active; }
     @Override public synchronized void start(SurfaceTexture tex) {
         if (active) return;
         active = true;
         setSurfaceTexture(tex);
-        tex.setDefaultBufferSize(1280,720);
+        tex.setDefaultBufferSize(output.width(),output.height());
         final Surface surface = new Surface(tex);
         final HandlerThread thread = new HandlerThread("wired-pattern");
         worker = thread;
@@ -45,11 +47,12 @@ final class PatternSource extends VideoSource {
                     try {
                         canvas.drawColor(Color.rgb(20,30,41));
                         paint.setColor(Color.rgb(70,255,161));
-                        float x = (frame * 13) % 1120;
-                        canvas.drawRect(x, 400, x+160, 510, paint);
-                        paint.setTextSize(55);
-                        canvas.drawText("POCKETROAR LAB · Wi-Fi test", 65, 180, paint);
-                        canvas.drawText("Frame " + frame, 65, 285, paint);
+                        float bar = output.width() / 8f;
+                        float x = (frame * 13) % (output.width() - bar);
+                        canvas.drawRect(x, output.height() * .56f, x+bar, output.height() * .71f, paint);
+                        paint.setTextSize(Math.min(55f, output.width() / 22f));
+                        canvas.drawText("POCKETROAR LAB · Wi-Fi test", output.width() * .05f, output.height() * .25f, paint);
+                        canvas.drawText("Frame " + frame, output.width() * .05f, output.height() * .40f, paint);
                     } finally { surface.unlockCanvasAndPost(canvas); }
                     if (frame == 0) first.run();
                 } catch (RuntimeException ignored) { }

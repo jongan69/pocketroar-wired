@@ -46,7 +46,9 @@ public final class ReleaseListingImagesDeviceTest {
         try {
             inst.waitForIdleSync();
             capture(inst,activity,"wired-listing-01-studio.png");
-            inst.runOnMainSync(()->selector(activity,"Kick").setSelection(1));
+            inst.runOnMainSync(()->((Button)activity.findViewById(R.id.show_setup)).performClick());
+            inst.waitForIdleSync();
+            inst.runOnMainSync(()->DestinationSelectionTestSupport.choose(DestinationSelectionTestSupport.platform(activity),"Custom RTMPS"));
             inst.waitForIdleSync();
             capture(inst,activity,"wired-listing-02-destination.png");
             inst.runOnMainSync(()->{
@@ -58,8 +60,12 @@ public final class ReleaseListingImagesDeviceTest {
             });
             inst.waitForIdleSync();
             capture(inst,activity,"wired-listing-03-quality.png");
+            inst.runOnMainSync(()->activity.<Spinner>findViewById(R.id.stream_source_choice).setSelection(StreamSourceChoice.USB.ordinal()));
+            inst.waitForIdleSync();
             inst.runOnMainSync(()->{
-                button(activity,"Check USB connection").performClick();
+                Button check=button(activity,"Check USB connection");
+                assertTrue("Explicit USB source exposes the device check",check.isShown());
+                check.performClick();
                 ScrollView options=activity.findViewById(R.id.studio_settings);
                 options.fullScroll(View.FOCUS_DOWN);
             });

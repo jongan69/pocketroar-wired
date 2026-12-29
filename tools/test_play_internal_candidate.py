@@ -30,6 +30,8 @@ class InternalCandidateTests(unittest.TestCase):
         for k in ("unsigned","bundleRequests16KB","apkZipalign16KB","storeReadyGateChecked","releaseGateReady"):
             bad=copy.deepcopy(self.receipt);bad[k]=not bad[k]
             with self.subTest(k=k),self.assertRaises(ValueError):self.candidate(receipt=bad)
+        bad=copy.deepcopy(self.receipt);bad["nativeCandidateHeld"]=True
+        with self.assertRaisesRegex(ValueError,"Held native candidate"):self.candidate(receipt=bad)
         bad=copy.deepcopy(self.receipt);bad["aab"]["abis"]=["arm64-v8a"]
         with self.assertRaises(ValueError):self.candidate(receipt=bad)
     def test_old_strict_production_identity_still_rejects_internal(self):

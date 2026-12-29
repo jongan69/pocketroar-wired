@@ -103,4 +103,46 @@ public class SessionDiagnosticsTest {
         assertEquals(finished,s.describe(10000));
         assertFalse(finished.contains("://"));
     }
+
+    @Test public void activityTracksActualTransitionsAndFreezesAfterStop() {
+        var s=new SessionDiagnostics(1000,3500000,30);
+        s.event(1000,SessionDiagnostics.Event.CONNECT_REQUESTED);
+        s.event(2000,SessionDiagnostics.Event.INGEST_CONNECTED);
+        s.event(2500,SessionDiagnostics.Event.FIRST_VIDEO_SENT);
+        s.event(3500,SessionDiagnostics.Event.USB_RECONNECTING);
+        s.event(4000,SessionDiagnostics.Event.USB_RECONNECTING); // duplicate ignored
+        s.event(5000,SessionDiagnostics.Event.PHONE_FALLBACK);
+        s.event(6000,SessionDiagnostics.Event.PHONE_RETIRED);
+        s.event(7000,SessionDiagnostics.Event.USB_RESTORED);
+        s.event(1500,SessionDiagnostics.Event.INGEST_FAILED); // stale ignored
+        s.finish(9000);
+        String report=s.describe(10000);
+        assertTrue(report.contains("0:00:02 · Reconnect slate submitted"));
+        assertTrue(report.contains("0:00:04 · Rear phone image submitted"));
+        assertTrue(report.contains("0:00:06 · USB image submitted"));
+        assertTrue(report.contains("0:00:08 · Session ended"));
+        assertFalse(report.contains("Ingest connection failed"));
+        assertEquals(report.indexOf("Reconnect slate"),report.lastIndexOf("Reconnect slate"));
+        s.event(11000,SessionDiagnostics.Event.SOURCE_LOST);
+        assertEquals(report,s.describe(12000));
+        assertFalse(new SessionDiagnostics(1000,3500000,30).describe(2000).contains("Recent session activity"));
+    }
+
+    @Test public void activityHistoryHasFixedCapacityAndNoIdentifyingStrings() {
+        var s=new SessionDiagnostics(0,1000000,30);
+        for(int i=0;i<10000;i++) {
+            s.event(i,i%2==0?SessionDiagnostics.Event.USB_RECONNECTING:SessionDiagnostics.Event.USB_RESTORED);
+        }
+        s.finish(10001);
+        var report=s.describe(20000);
+        assertTrue(report.contains("9989 earlier events omitted"));
+        int start=report.indexOf("Recent session activity");
+        int end=report.indexOf("Snapshot from local samples");
+        var history=report.substring(start,end);
+        assertEquals(SessionDiagnostics.MAX_ACTIVITY_EVENTS,
+            history.lines().filter(l->l.matches("[0-9]+:[0-9]{2}:[0-9]{2} · .*")).count());
+        assertTrue(history.length()<850);
+        assertFalse(history.contains("://"));
+        assertFalse(history.contains("@"));
+    }
 }

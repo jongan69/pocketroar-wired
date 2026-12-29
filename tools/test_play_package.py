@@ -8,17 +8,12 @@ import unittest
 import zipfile
 
 from verify_play_package import (EXPECTED_ABIS, PACKAGE, REQUIRED_EVIDENCE, elf_loads, native_inventory,
-                                 manifest_info, gate_approved, inspect_zip)
+                                 manifest_info, gate_approved, inspect_zip, backup_rule_contents, parse_aapt_backup_tree, pinned_uvc_bytes)
 from play_draft import API, UPLOAD, PlayError, prepare_internal_draft
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 AAR=ROOT/"app/libs/UVCAndroid-sony-bulk-patched.aar"
-XML="""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pocketroar.wired" android:versionCode="2" android:versionName="1.0.0">
-<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
-<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.CAMERA"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>
-<uses-feature android:name="android.hardware.usb.host" android:required="true"/>
-<application android:label="PocketRoar Wired" android:allowBackup="false" android:usesCleartextTraffic="false"/>
-</manifest>"""
+from play_manifest_test_fixture import XML
 
 class PackageTests(unittest.TestCase):
     def test_actual_pinned_native_aar_all_four_abis_16k_load_alignment(self):
@@ -62,6 +57,60 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate_approved(approved,{**info,"label":"PocketRoar Wired Lab"},2)
 
+    def test_exact_dual_source_and_private_typed_fgs_contract(self):
+        expected=manifest_info(XML)
+        self.assertEqual(expected,manifest_info(XML.replace('connectedDevice|camera|microphone','0x000000d0')))
+        self.assertEqual(expected,manifest_info(XML.replace('connectedDevice|camera|microphone','microphone|connectedDevice|camera')))
+        variants=[
+            XML.replace('android.hardware.usb.host" android:required="false"','android.hardware.usb.host" android:required="true"'),
+            XML.replace('android.hardware.camera.any" android:required="false"','android.hardware.camera.any" android:required="true"'),
+            XML.replace('<uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>',''),
+            XML.replace('android:glEsVersion="0x00020000"','android:glEsVersion="0x00010000"'),
+            XML.replace('android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION'),
+            XML.replace('<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',''),
+            XML.replace('android:protectionLevel="signature"','android:protectionLevel="normal"'),
+            XML.replace('android:dataExtractionRules="@xml/no_backup_rules"',''),
+            XML.replace('@xml/no_backup_legacy','@xml/allow_backup'),
+            XML.replace('android:exported="false"','android:exported="true"'),
+            XML.replace('android:stopWithTask="true"','android:stopWithTask="false"'),
+            XML.replace('connectedDevice|camera|microphone','connectedDevice|camera|microphone|mediaProjection'),
+            XML.replace('connectedDevice|camera|microphone','0xd1'),
+            XML.replace('<service android:name=".StreamForegroundService"','<service android:name=".OtherService"/><service android:name=".StreamForegroundService"'),
+            XML.replace('android:foregroundServiceType="connectedDevice|camera|microphone"/>',
+                        'android:foregroundServiceType="connectedDevice|camera|microphone"><intent-filter/></service>'),
+        ]
+        for xml in variants:
+            with self.subTest(xml=xml),self.assertRaises(ValueError):
+                manifest_info(xml)
+
+    def test_explicit_backup_exclusions_match_exact_source_and_reject_missing_modes(self):
+        rules=ROOT/"app/src/main/res/xml"
+        legacy=(rules/"no_backup_legacy.xml").read_text()
+        modern=(rules/"no_backup_rules.xml").read_text()
+        backup_rule_contents(legacy,modern)
+        for a,b in [(legacy.replace('domain="sharedpref"','domain="file"'),modern),
+                    (legacy,modern.replace('<device-transfer>','<other-transfer>').replace('</device-transfer>','</other-transfer>')),
+                    (legacy,modern.replace('<exclude domain="sharedpref"','<include domain="sharedpref"')),
+                    (legacy,modern.replace('path="."','path="unrelated"'))]:
+            with self.assertRaises(ValueError):
+                backup_rule_contents(a,b)
+
+    def test_compiled_backup_tree_rejects_unknown_or_duplicate_attributes(self):
+        tree='E: full-backup-content (line=3)\n    E: exclude (line=4)\n      A: domain="root" (Raw: "root")\n      A: path="." (Raw: ".")'
+        self.assertEqual('<full-backup-content><exclude domain="root" path="." /></full-backup-content>',
+                         parse_aapt_backup_tree(tree))
+        for bad in [tree+'\n      A: path="." (Raw: ".")',
+                    tree+'\n    unknown directive',tree.replace('(Raw: "root")','(Raw: "/etc")'),tree.replace('(Raw: "root")','(Raw: "file")')]:
+            with self.assertRaises(ValueError):
+                parse_aapt_backup_tree(bad)
+
+    def test_original_native_hashes_and_wrong_held_archive_fail_closed(self):
+        hashes=pinned_uvc_bytes(AAR)
+        self.assertEqual(len(hashes),20)
+        self.assertTrue(all(len(x)==64 for x in hashes.values()))
+        with self.assertRaisesRegex(ValueError,"Pinned held UVC AAR digest mismatch"):
+            pinned_uvc_bytes(AAR,AAR)
+
     def test_synthetic_package_requires_exact_notices_and_no_lab_dex(self):
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)/"fixture.aab"
@@ -77,6 +126,13 @@ class PackageTests(unittest.TestCase):
                 build()
                 result=inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"])
                 self.assertEqual(result["nativeEntries"],20)
+                hashes=pinned_uvc_bytes(AAR)
+                self.assertEqual(inspect_zip(p,"base/",{"notice":b"notice"},inventory,
+                    ["play-ci-lab-sentinel"],hashes)["nativeEntries"],20)
+                wrong=dict(hashes);wrong[next(iter(wrong))]="0"*64
+                with self.assertRaisesRegex(ValueError,"exact selected AAR"):
+                    inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"],wrong)
+
                 build(dex=b"play-ci-lab-sentinel")
                 with self.assertRaisesRegex(ValueError,"leaked"):
                     inspect_zip(p,"base/",{"notice":b"notice"},inventory,["play-ci-lab-sentinel"])

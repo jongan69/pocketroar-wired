@@ -93,4 +93,15 @@ public final class UsbPreviewLifecycleTest {
         assertTrue(replacement.fail(SONY));
         assertEquals(CLOSED, replacement.stage());
     }
+    @Test public void readyCutoverRechecksSoleDeviceAndPermission() {
+        UsbPreviewLifecycle gate = waiting();
+        assertFalse(gate.stillReady(SONY, true));
+        assertEquals(ADVANCE, gate.firstFrame(SONY, SONY, true));
+        assertTrue(gate.stillReady(SONY, true));
+        assertFalse(gate.stillReady(SONY, false));
+        assertFalse(gate.stillReady(OTHER, true));
+        assertFalse(gate.stillReady(null, true));
+        gate.close();
+        assertFalse(gate.stillReady(SONY, true));
+    }
 }
