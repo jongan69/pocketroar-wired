@@ -231,16 +231,11 @@ final class StreamSession {
                 actual.put(device.getId(), device);
                 inputs.add(new RecoveryMicrophoneRoute.Input(device.getId(), kind));
             }
-            boolean cameraPresent = cameraRecovery != null && cameraRecovery.ready()
-                && cameraBridge != null && cameraBridge.cameraAvailable();
             long now = android.os.SystemClock.elapsedRealtime();
             RecoveryMicrophoneRoute.Input before = route.accepted();
-            CameraRecovery.Identity current = cameraPresent ? cameraRecovery.presentedIdentity() : null;
-            UsbCaptureTopology.Presented topology = UsbCameraSource.cameraMicrophoneTopology(context, current);
-            RecoveryMicrophoneRoute.CameraAttachment attachment = current == null ? null
-                : new RecoveryMicrophoneRoute.CameraAttachment(current.toString(),
-                    topology != null && topology.hasCaptureInterface(),
-                    topology != null && topology.uniqueCaptureAttachment());
+            RecoveryMicrophoneRoute.CameraAttachment attachment =
+                RecoveryMicrophoneRoute.attachedCamera(cameraBridge == null ? null : cameraRecovery,
+                    current -> UsbCameraSource.cameraMicrophoneTopology(context, current));
             RecoveryMicrophoneRoute.Input target = route.next(inputs, attachment, now, force);
             if (target == null) return;
             boolean accepted = applyRecoveryMicrophone(target, actual);

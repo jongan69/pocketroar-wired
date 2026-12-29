@@ -25,6 +25,21 @@ final class RecoveryMicrophoneRoute {
         }
     }
 
+    // Keep the camera association in one testable policy; the caller supplies
+    // the live USB host topology reader, never an inferred vendor match.
+    static CameraAttachment attachedCamera(CameraRecovery recovery,
+            java.util.function.Function<CameraRecovery.Identity, UsbCaptureTopology.Presented> readTopology) {
+        // A video-only stall is not a physical microphone detach. Preserve
+        // the last presented identity only with an exact current host witness.
+        // New or ambiguous USB hardware cannot inherit the previous route.
+        CameraRecovery.Identity current = recovery == null ? null : recovery.lastPresentedIdentity();
+        if (current == null) return null;
+        UsbCaptureTopology.Presented topology = readTopology.apply(current);
+        if (topology == null || !current.equals(topology.identity())) return null;
+        return new CameraAttachment(current.toString(),
+            topology.hasCaptureInterface(), topology.uniqueCaptureAttachment());
+    }
+
     private Input accepted, attempted;
     private String lastCameraKey;
     private Set<Integer> previousUsb = new HashSet<>();

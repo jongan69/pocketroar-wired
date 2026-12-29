@@ -25,7 +25,9 @@ final class CameraRecovery {
     CameraRecovery(long now) { deadline = now + PREVIEW_TIMEOUT_MS; }
     boolean holding() { return !closed && current != null && deadline != 0; }
     boolean ready() { return !closed && current != null && deadline == 0; }
-    Identity presentedIdentity() { return ready() ? current : null; }
+    // Last real, presented USB attachment is a candidate for microphone
+    // attribution only. Its current physical topology must be reverified.
+    Identity lastPresentedIdentity() { return closed ? null : current; }
     long holdDeadline() { return holding() ? deadline : 0; }
     boolean expired(long now) { return !closed && deadline != 0 && now >= deadline; }
     boolean canAttempt(Identity candidate, boolean pending, long now) {

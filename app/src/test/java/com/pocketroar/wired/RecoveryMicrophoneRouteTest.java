@@ -104,6 +104,51 @@ public final class RecoveryMicrophoneRouteTest {
         assertNull(r.next(List.of(),DJI,3,false));
         assertEquals(RECONNECTED,r.next(List.of(RECONNECTED),DJI,4,false));
     }
+    @Test public void videoOnlyLossWithSamePhysicallyAttachedCameraCannotRetireItsMic() {
+        var camera = new CameraRecovery.Identity("usb/001", 17, 0x054c, 1);
+        var recovery = new CameraRecovery(0);
+        var route = new RecoveryMicrophoneRoute();
+        var devices = List.of(new UsbCaptureTopology.Device(camera, true, true));
+        assertNull(RecoveryMicrophoneRoute.attachedCamera(recovery, id -> UsbCaptureTopology.presented(devices, id)));
+        recovery.beginAttempt(camera,0);
+        assertTrue(recovery.presented(camera,100));
+        var attached = RecoveryMicrophoneRoute.attachedCamera(recovery, id -> UsbCaptureTopology.presented(devices, id));
+        assertEquals(USB,route.next(List.of(PHONE,USB),attached,100,false));route.applied(USB,true,100);
+        assertTrue(recovery.cameraLost(true,200)); // video stalled, but host topology is unchanged
+        var stillAttached = RecoveryMicrophoneRoute.attachedCamera(recovery, id -> UsbCaptureTopology.presented(devices, id));
+        assertEquals(attached, stillAttached);
+        assertNull(route.next(List.of(PHONE,USB),stillAttached,200,false));
+        recovery.beginAttempt(camera,2200);
+        assertTrue(recovery.presented(camera,2300));
+        var restored = RecoveryMicrophoneRoute.attachedCamera(recovery, id -> UsbCaptureTopology.presented(devices, id));
+        assertEquals(attached,restored);
+        assertEquals(USB,route.accepted());
+        assertNull(route.next(List.of(PHONE,USB),restored,2300,false));
+        recovery.close();
+        assertNull(RecoveryMicrophoneRoute.attachedCamera(recovery, id -> UsbCaptureTopology.presented(devices, id)));
+    }
+
+    @Test public void physicallyDifferentCameraCannotCertifyStillListedOldAudioPort() {
+        var oldCamera = new CameraRecovery.Identity("usb/001", 17, 0x054c, 1);
+        var nextCamera = new CameraRecovery.Identity("usb/002", 23, 0x1234, 2);
+        var recovery = new CameraRecovery(0);
+        var route = new RecoveryMicrophoneRoute();
+        var oldDevices = List.of(new UsbCaptureTopology.Device(oldCamera, true, true));
+        var nextDevices = List.of(new UsbCaptureTopology.Device(nextCamera, true, true));
+        recovery.beginAttempt(oldCamera,0);assertTrue(recovery.presented(oldCamera,100));
+        var attached = RecoveryMicrophoneRoute.attachedCamera(recovery,id -> UsbCaptureTopology.presented(oldDevices,id));
+        assertEquals(USB,route.next(List.of(PHONE,USB),attached,100,false));route.applied(USB,true,100);
+        assertTrue(recovery.cameraLost(true,200));
+        var gone = RecoveryMicrophoneRoute.attachedCamera(recovery,id -> UsbCaptureTopology.presented(nextDevices,id));
+        assertNull(gone);
+        assertEquals(PHONE,route.next(List.of(PHONE,USB),gone,200,false));route.applied(PHONE,true,200);
+        recovery.beginAttempt(nextCamera,2200);assertTrue(recovery.presented(nextCamera,2300));
+        var next = RecoveryMicrophoneRoute.attachedCamera(recovery,id -> UsbCaptureTopology.presented(nextDevices,id));
+        assertNull(route.next(List.of(PHONE,USB),next,2300,false));
+        route.removedUsbInput(USB.id());
+        assertEquals(RECONNECTED,route.next(List.of(PHONE,RECONNECTED),next,2400,false));
+    }
+
     @Test public void removalFallsBackEvenBeforeCameraSlate() {
         var r=new RecoveryMicrophoneRoute();r.next(List.of(PHONE,USB),SONY,0,false);r.applied(USB,true,0);
         assertEquals(PHONE,r.next(List.of(PHONE),SONY,1,false));
