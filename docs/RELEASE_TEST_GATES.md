@@ -11,7 +11,7 @@ candidate, not rerun expensive emulators for a byte-identical bundle.
 | Trigger | Required evidence |
 | --- | --- |
 | Ordinary PR/main | Verify Android debug tests/lint/APK/test APK, normally unsigned release APK, Python tools, actual loopback synthetic RTMP sender/relay/receiver at 720p30 H.264/AAC, pinned native replay/control wire tests, secret scan; existing separate unsigned Play package workflow |
-| Release candidate | Same fast checks (omit duplicate release APK because mandatory package job validates release unit/lint/AAB/APK), plus API 34 and API 36 local managed emulators. Both must execute and pass the **exact** two portable tests. |
+| Release candidate | Same fast checks (omit duplicate release APK because mandatory package job validates release unit/lint/AAB/APK), plus API 34 and API 36 local managed emulators. Both must execute and pass all three portable cases exactly once. |
 | Native dependency candidate | Separate path-triggered / manually dispatched pinned NDK qualification; native ABI identity and actual replay. Routine PR/main/release tests characterize the actual currently shipping native source; a candidate AAR is not silently substituted. |
 | Later sign/draft/promote | Separate protected owner-controlled workflow verifies exact candidate qualification and package requirements. No automatic secrets or Google API calls from these tests. |
 
@@ -34,7 +34,7 @@ H.264/AAC decode, ≥2.5 s per-track span, ≥29 video and ≥45 audio packets/s
 monotonic timestamps, max video/audio gap ≤250/100 ms, and timestamp offsets
 ≤250 ms. This is not actual Android networking or hardware input. Each
 managed emulator XML must prove precisely the accessibility launch and
-synthetic local H.264 recording/decode/motion tests, with no misses,
+both landscape and portrait synthetic H.264 recording, decode and motion checks, with no misses,
 duplicates, skips, failures, or unexpected tests. Gradle returning zero
 alone is not enough.
 

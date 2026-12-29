@@ -1,7 +1,9 @@
 package com.pocketroar.wired;
 
+import android.accessibilityservice.AccessibilityService;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.os.SystemClock;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,6 +11,9 @@ import android.widget.Button;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
+import java.util.function.BooleanSupplier;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -57,6 +62,63 @@ public final class StudioWorkspaceDeviceTest {
         } finally {
             inst.runOnMainSync(activity::finish);
         }
+    }
+
+    /** Idle activity only. No lab receiver, capture permissions or channel. */
+    @Test public void standbySurvivesHomeResumeAndActivityRecreation() {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        var context = inst.getTargetContext();
+        assertEquals("", context.getSharedPreferences("wired-ui", android.content.Context.MODE_PRIVATE)
+            .getString("kickChatChannel", ""));
+        var monitor = ActivityLifecycleMonitorRegistry.getInstance();
+        Intent launch = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        MainActivity original = (MainActivity) inst.startActivitySync(launch);
+        try {
+            awaitUi(inst, "initial standby", () -> standby(original));
+            assertTrue(inst.getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME));
+            awaitUi(inst, "Home stops Studio and releases the preview surface", () ->
+                monitor.getLifecycleStageOf(original) == Stage.STOPPED && !validSurface(original));
+
+            context.startActivity(new Intent(launch).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            awaitUi(inst, "same idle Studio resumes", () ->
+                monitor.getLifecycleStageOf(original) == Stage.RESUMED && standby(original));
+            inst.runOnMainSync(original::recreate);
+            awaitUi(inst, "new Studio instance returns to standby", () ->
+                original.isDestroyed() && monitor.getActivitiesInStage(Stage.RESUMED).stream()
+                    .anyMatch(a -> a instanceof MainActivity next && next != original && standby(next)));
+        } finally {
+            inst.runOnMainSync(() -> {
+                if (!original.isDestroyed()) original.finish();
+                for (var a : monitor.getActivitiesInStage(Stage.RESUMED))
+                    if (a instanceof MainActivity && a != original) a.finish();
+            });
+            inst.waitForIdleSync();
+        }
+    }
+
+    private static boolean validSurface(MainActivity activity) {
+        SurfaceView preview = activity.findViewById(R.id.camera_monitor);
+        return preview != null && preview.getHolder().getSurface().isValid();
+    }
+
+    private static boolean standby(MainActivity activity) {
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        TextView badge = activity.findViewById(R.id.monitor_state);
+        return validSurface(activity) && "STANDBY".contentEquals(badge.getText())
+            && !activity.findViewById(R.id.studio_settings).isShown()
+            && findAction(content, "Connect source").isEnabled()
+            && !findAction(content, "Go live").isEnabled() && !findAction(content, "Stop").isEnabled();
+    }
+
+    private static void awaitUi(Instrumentation inst, String label, BooleanSupplier condition) {
+        long end = SystemClock.elapsedRealtime() + 15_000;
+        boolean[] ready = {false};
+        while (SystemClock.elapsedRealtime() < end) {
+            inst.runOnMainSync(() -> ready[0] = condition.getAsBoolean());
+            if (ready[0]) return;
+            SystemClock.sleep(100);
+        }
+        fail("Timed out waiting for " + label);
     }
 
     private static void assertAction(ViewGroup parent, String label, boolean enabled, MainActivity activity) {

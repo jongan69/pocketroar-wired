@@ -5,6 +5,7 @@ on:
     branches: ['review/pocketroar-chat-renderer-recovery-20261229']
     paths:
       - '.github/workflows/review-android-tests.yml'
+      - 'app/src/androidTest/java/com/pocketroar/wired/StudioWorkspaceDeviceTest.java'
       - 'app/src/test/java/com/pocketroar/wired/BackgroundUsbRecoveryTest.java'
       - 'app/src/test/java/com/pocketroar/wired/PublicAdaptiveVideoBitrateTest.java'
       - 'tools/*verify_portable_test_reports.py'
@@ -88,6 +89,7 @@ jobs:
           extra = {
               ("ChatWorkspaceDeviceTest", "chatToggleKeepsExactPreviewAndAccessibleStop"),
               ("StudioWorkspaceDeviceTest", "showsStandbyAndAccessibleActionsWithoutOpeningAnySource"),
+              ("StudioWorkspaceDeviceTest", "standbySurvivesHomeResumeAndActivityRecreation"),
               ("CreatorSetupDeviceTest", "experimentalDestinationDoesNotReuseAnotherPlatformsCredentials"),
               ("DestinationVaultDeviceTest", "seedDisposableUpdateFixture"),
               ("DestinationVaultDeviceTest", "verifyDisposableUpdateFixture"),
