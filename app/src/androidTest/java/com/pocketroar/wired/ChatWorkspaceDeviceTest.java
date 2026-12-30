@@ -16,13 +16,25 @@ import static org.junit.Assert.*;
 /** Clean managed-device UI smoke only. No channel, credentials, camera permission or network. */
 public final class ChatWorkspaceDeviceTest {
     @Test public void chatToggleKeepsExactPreviewAndAccessibleStop() {
+        assertDock("KICK","showKickChat","Kick");
+    }
+
+    @Test public void youtubeChatUsesSameStablePreviewWithoutGoogleAccess() {
+        org.junit.Assume.assumeTrue(YouTubeChatDock.SUPPORTED);
+        assertDock("YOUTUBE","showYouTubeChat","YouTube");
+    }
+
+    private void assertDock(String platform, String key, String label) {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
         Context target = inst.getTargetContext();
         var preferences = target.getSharedPreferences("wired-ui",Context.MODE_PRIVATE);
         // Never open a pre-existing public channel on someone's configured handset.
         assertEquals("",preferences.getString("kickChatChannel",""));
-        boolean prior = preferences.getBoolean("showKickChat",false);
-        boolean hadPrior = preferences.contains("showKickChat");
+        assertEquals("",preferences.getString("youtubeChatVideo",""));
+        String oldPlatform = preferences.getString("platform",null);
+        boolean prior = preferences.getBoolean(key,false);
+        boolean hadPrior = preferences.contains(key);
+        preferences.edit().putString("platform",platform).putBoolean(key,true).apply();
         MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(target, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
@@ -34,6 +46,7 @@ public final class ChatWorkspaceDeviceTest {
             int width = preview.getWidth(),height = preview.getHeight();
             assertTrue(width > 0 && height > 0);
             assertTrue(preview.isShown());
+            assertEquals("Hide "+label+" chat",toggle.getContentDescription().toString());
             inst.runOnMainSync(() -> assertTrue(toggle.performClick()));
             inst.waitForIdleSync();
             inst.runOnMainSync(() -> {
@@ -44,6 +57,8 @@ public final class ChatWorkspaceDeviceTest {
                 assertEquals(width,preview.getWidth());
                 assertEquals(height,preview.getHeight());
                 assertTrue(toggle.isShown());
+                assertEquals("Show "+label+" chat",toggle.getContentDescription().toString());
+                assertFalse(preferences.getBoolean(key,true));
                 assertTrue(toggle.getHeight() >= Math.round(48 * activity.getResources().getDisplayMetrics().density));
                 assertTrue(activity.findViewById(R.id.show_setup).isShown());
                 // No channel selected means neither branch creates a WebView.
@@ -56,8 +71,10 @@ public final class ChatWorkspaceDeviceTest {
             assertEquals(height,preview.getHeight());
         } finally {
             inst.runOnMainSync(activity::finish);
-            if (hadPrior) preferences.edit().putBoolean("showKickChat",prior).apply();
-            else preferences.edit().remove("showKickChat").apply();
+            var editor = preferences.edit().putString("platform",oldPlatform);
+            if (hadPrior) editor.putBoolean(key,prior);
+            else editor.remove(key);
+            editor.apply();
         }
     }
 

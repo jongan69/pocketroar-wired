@@ -30,5 +30,7 @@ record DestinationProfile(StreamPolicy.Mode mode, String label, String dashboard
         if (index<0 || index>=profiles.size()) throw new IllegalArgumentException("Choose a stream destination.");
         return profiles.get(index);
     }
-    boolean hasDock() { return mode == StreamPolicy.Mode.KICK; }
+    static boolean hasDock(StreamPolicy.Mode mode, boolean youtubeAvailable) {
+        return mode == StreamPolicy.Mode.KICK || youtubeAvailable && mode == StreamPolicy.Mode.YOUTUBE;
+    }
 }

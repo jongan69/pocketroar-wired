@@ -55,6 +55,8 @@ public final class MainActivity extends ComponentActivity {
     private final Runnable clearFallbackFeedback=()->{if(fallbackFeedbackBanner!=null)fallbackFeedbackBanner.setVisibility(View.INVISIBLE);};
     private ScrollView settings;
     private KickChatDock chat;
+    private YouTubeChatDock youtube;
+    private boolean showYouTubeChat;
     private Button chatToggle, setupToggle;
     private boolean showChat, showSetup, workspaceResumed;
     private final OnBackPressedCallback settingsBack = new OnBackPressedCallback(false) {
@@ -155,10 +157,14 @@ public final class MainActivity extends ComponentActivity {
         chatToggle = studio.button("Show chat", StudioUi.Action.SECONDARY);
         chatToggle.setId(R.id.show_chat);
         chatToggle.setOnClickListener(v -> {
-            if (mode() != StreamPolicy.Mode.KICK) return;
-            showChat = !chatVisible();
-            if (showChat && portraitWorkspace()) showSetup = false;
-            getSharedPreferences("wired-ui",MODE_PRIVATE).edit().putBoolean("showKickChat",showChat).apply();
+            if (!hasChatDock()) return;
+            boolean yt = mode() == StreamPolicy.Mode.YOUTUBE;
+            boolean show = !chatVisible();
+            if (yt) showYouTubeChat = show;
+            else showChat = show;
+            if (show && portraitWorkspace()) showSetup = false;
+            getSharedPreferences("wired-ui",MODE_PRIVATE).edit()
+                .putBoolean(yt ? "showYouTubeChat" : "showKickChat",show).apply();
             configureWorkspace();
         });
         setupToggle = studio.button("Settings", StudioUi.Action.SECONDARY);
@@ -198,6 +204,12 @@ public final class MainActivity extends ComponentActivity {
         chat.setId(R.id.kick_chat);
         chat.setVisibility(View.GONE);
         monitorBody.addView(chat,new LinearLayout.LayoutParams(-1,0,1));
+        if (YouTubeChatDock.SUPPORTED) {
+            youtube = new YouTubeChatDock(this,studio);
+            youtube.setVisibility(View.GONE);
+            monitorBody.addView(youtube,new LinearLayout.LayoutParams(-1,0,1));
+            showYouTubeChat = getSharedPreferences("wired-ui",MODE_PRIVATE).getBoolean("showYouTubeChat",portraitWorkspace());
+        }
         String savedChannel = getSharedPreferences("wired-ui",MODE_PRIVATE).getString("kickChatChannel","");
         if (savedChannel != null && !savedChannel.isEmpty()) {
             try { chat.channel(savedChannel); } catch (IllegalArgumentException ignored) {}
@@ -510,15 +522,21 @@ public final class MainActivity extends ComponentActivity {
         return getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
     }
 
+    private boolean hasChatDock() {
+        return DestinationProfile.hasDock(mode(),youtube != null);
+    }
+
     private boolean chatVisible() {
-        return chat != null && destination != null && mode() == StreamPolicy.Mode.KICK &&
-            showChat && !showSetup;
+        return chat != null && destination != null && hasChatDock() && !showSetup &&
+            (mode() == StreamPolicy.Mode.YOUTUBE ? showYouTubeChat : showChat);
     }
 
     private void configureWorkspace() {
         if (chat == null || destination == null || settings == null) return;
         boolean portrait = portraitWorkspace(), visible = chatVisible();
         boolean kick = mode() == StreamPolicy.Mode.KICK;
+        boolean hasDock = hasChatDock();
+        View dock = hasDock && !kick ? youtube : chat;
         // Changing a SurfaceView's dimensions can disturb the encoder. The layout
         // is configured only while no engine owns it. During a session Show chat
         // updates the content of an already reserved dock, not any parent/size.
@@ -536,14 +554,14 @@ public final class MainActivity extends ComponentActivity {
             bodySlot.bottomMargin = dp(7);
             monitorBody.setLayoutParams(bodySlot);
 
-            boolean sideBySide = kick && !portrait;
+            boolean sideBySide = hasDock && !portrait;
             monitorBody.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             if (sideBySide) {
                 previewFrame.setLayoutParams(new LinearLayout.LayoutParams(0,-1,1));
                 LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(0,-1,2.1f);
                 chatSlot.setMarginStart(dp(8));
-                chat.setLayoutParams(chatSlot);
-            } else if (portrait && kick) {
+                dock.setLayoutParams(chatSlot);
+            } else if (portrait && hasDock) {
                 // Fixed portrait monitor slot even when chat is hidden. The
                 // SurfaceView never changes size when the chat changes visibility.
                 int screenDp = getResources().getConfiguration().screenHeightDp;
@@ -551,16 +569,19 @@ public final class MainActivity extends ComponentActivity {
                 previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(previewDp)));
                 LinearLayout.LayoutParams chatSlot = new LinearLayout.LayoutParams(-1,0,1);
                 chatSlot.topMargin = dp(8);
-                chat.setLayoutParams(chatSlot);
+                dock.setLayoutParams(chatSlot);
             } else previewFrame.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));
             chat.setVisibility(kick && !showSetup ? View.VISIBLE : View.GONE);
+            if (youtube != null) youtube.setVisibility(hasDock && !kick && !showSetup ? View.VISIBLE : View.GONE);
         }
-        boolean dockAvailable = chat.getVisibility() == View.VISIBLE;
-        chat.enabled(visible && dockAvailable && workspaceResumed);
-        chatToggle.setVisibility(kick ? View.VISIBLE : View.GONE);
+        boolean dockAvailable = dock.getVisibility() == View.VISIBLE;
+        boolean reading = visible && dockAvailable && workspaceResumed;
+        chat.enabled(reading && kick);
+        if (youtube != null) youtube.enabled(reading && !kick);
+        chatToggle.setVisibility(hasDock ? View.VISIBLE : View.GONE);
         chatToggle.setEnabled(!sessionView.active() || dockAvailable);
         chatToggle.setText(visible && dockAvailable ? "Hide chat" : "Show chat");
-        chatToggle.setContentDescription(visible && dockAvailable ? "Hide Kick chat" : "Show Kick chat");
+        chatToggle.setContentDescription((visible && dockAvailable ? "Hide " : "Show ") + (kick ? "Kick chat" : "YouTube chat"));
         setupToggle.setEnabled(StudioHomePolicy.canOpenSettings(sessionView.active(),pendingStart));
         setupToggle.setText(sessionView.active() ? "Settings locked" : "Settings");
         setupToggle.setContentDescription(sessionView.active() ? "Stop before changing stream setup" : "Open stream settings");
@@ -758,6 +779,8 @@ public final class MainActivity extends ComponentActivity {
         quality.setSelection(preset < 0 ? 1 : preset);
         loadedDestination = null;
         platformNote.setText(profile.note());
+        if (selected == StreamPolicy.Mode.YOUTUBE && youtube != null)
+            platformNote.append(" For read-only chat, choose Video in Studio and connect with Google.");
         if (selected == StreamPolicy.Mode.KICK) platformNote.setText(getString(R.string.kick_draft_platform_note) + " Public Kick chat is read-only in Studio.");
         creatorSetup.setVisibility(profile.dashboard() != null ? View.VISIBLE : View.GONE);
         creatorSetup.setText(profile.dashboard() == null ? "Open creator setup" : "Open " + profile.label().replace(" · experimental","") + " dashboard");
@@ -1051,7 +1074,7 @@ public final class MainActivity extends ComponentActivity {
         }
         if(next.state()!=StreamSession.State.PUBLISHING){ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();}
         if(next.state()==StreamSession.State.STOPPED && old.active()) {
-            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=false;showSetup=false;
+            pendingStart=pendingLabStart=false; pendingSourceChoice=null;showChat=showYouTubeChat=false;showSetup=false;
             if(phoneFallback!=null)phoneFallback.setChecked(false);
             if(chat!=null)chat.enabled(false);
         }
@@ -1092,7 +1115,9 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onResume(){super.onResume();activityResumed=true;if(streamService!=null)streamService.session().visible(true);}
     @Override protected void onPause(){activityResumed=false;ui.removeCallbacks(clearFallbackFeedback);clearFallbackFeedback.run();if(streamService!=null)streamService.session().visible(false);super.onPause();}
     @Override protected void onStop() {
-        workspaceResumed=false;syncSettingsBack();if(chat!=null)chat.enabled(false);ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
+        workspaceResumed=false;syncSettingsBack();if(chat!=null)chat.enabled(false);
+        if(youtube!=null)youtube.enabled(false);
+        ui.removeCallbacks(pollDeviceStatus);pendingLabStart=false;
         if(streamService!=null){streamService.detachListener(sessionListener);streamService.session().detachPreview(previewOwner);streamService=null;}
         if(serviceBound){unbindService(streamConnection);serviceBound=false;}
         super.onStop();

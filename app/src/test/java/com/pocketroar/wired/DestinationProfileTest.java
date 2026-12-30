@@ -23,9 +23,11 @@ public class DestinationProfileTest {
         }
         assertEquals(StreamPolicy.Mode.KICK,DestinationProfile.selected(DestinationProfile.offered(false),DestinationProfile.restoredIndex(DestinationProfile.offered(false),"TIKTOK")).mode());
     }
-    @Test public void onlyKickHasInStudioChatAndDashboardLinksContainNoCredentials() {
+    @Test public void chatAvailabilityFollowsVariantAndDashboardLinksContainNoCredentials() {
         for(var profile:DestinationProfile.offered(true)) {
-            assertEquals(profile.mode()==StreamPolicy.Mode.KICK,profile.hasDock());
+            assertEquals(profile.mode()==StreamPolicy.Mode.KICK,DestinationProfile.hasDock(profile.mode(), false));
+            assertEquals(profile.mode()==StreamPolicy.Mode.KICK || profile.mode()==StreamPolicy.Mode.YOUTUBE,
+                DestinationProfile.hasDock(profile.mode(), true));
             if(profile.dashboard()!=null) {
                 var uri=java.net.URI.create(profile.dashboard());
                 assertEquals("https",uri.getScheme());

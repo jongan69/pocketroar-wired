@@ -117,6 +117,9 @@ dependencies {
     }
   }
   releaseImplementation files(heldNativeAar == null ? file('libs/UVCAndroid-sony-bulk-patched.aar') : heldNativeAar)
+  // Native YouTube reader is held for owner-debug qualification only.
+  debugImplementation 'com.google.android.gms:play-services-auth:22.0.0'
+  debugImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0'
   debugImplementation files(ownerUvc15 == 'true' ? ownerNative : sonyUvc)
   implementation 'androidx.core:core:1.13.1'
   implementation 'androidx.core:core-ktx:1.13.1'
