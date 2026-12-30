@@ -417,12 +417,11 @@ final class StreamSession {
         }
         if (bridge.presented() == StableCameraCompositor.Phase.SLATE) {
             CameraRecovery.Identity candidate = UsbCameraSource.soleCamera(context);
-            // A detached/background activity may not open a new permission dialog.
-            // If USB access is not already granted, continue slate until Studio resumes.
-            if (candidate!=null && !BackgroundRecoveryPolicy.canStage(visible,UsbCameraSource.hasPermission(context,candidate))) {
-                ui.postDelayed(() -> pollCameraRecovery(g), CameraRecovery.POLL_MS); return;
-            }
-            if (recovery.canAttempt(candidate, bridge.candidatePending(), now)) {
+            // Permission gates camera staging only. Keep polling the microphone even
+            // when a replacement must wait for Studio and no audio callback arrives.
+            boolean permitted = candidate != null && BackgroundRecoveryPolicy.canStage(
+                visible, UsbCameraSource.hasPermission(context, candidate));
+            if (permitted && recovery.canAttempt(candidate, bridge.candidatePending(), now)) {
                 try { if (!bridge.warmUsb(context, candidate, recovery.beginAttempt(candidate, now))) recovery.retired(now); }
                 catch (RuntimeException ignored) {
                     // Local camera staging failure is recoverable. The compositor
