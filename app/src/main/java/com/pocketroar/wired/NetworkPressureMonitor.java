@@ -13,7 +13,13 @@ final class NetworkPressureMonitor {
     private static final long RECOVER_FOR_MS = 4_000;
     private static final long AUDIO_HOLD_MS = 4_000;
     private static final long REQUEST_COOLDOWN_MS = 5_000;
-    private static final int MIN_VIDEO_BPS = 800_000;
+    private final int minimumVideoBps;
+
+    NetworkPressureMonitor() { this(null); }
+    NetworkPressureMonitor(StreamPolicy.Mode mode) {
+        minimumVideoBps = StreamPolicy.videoFloor(mode);
+    }
+
     private Status status=Status.UNKNOWN;
     private long previousVideoDrops=-1, previousAudioDrops=-1;
     private long lastPoll=-1, lastFresh=-1, badSince=-1, cleanSince=-1, lastAudioLoss=-1, lastRequest=-1;
@@ -86,9 +92,9 @@ final class NetworkPressureMonitor {
     int lowerTarget(long now,int currentVideoBps) {
         if(unavailable||queueDelay<0||now<0||now<lastPoll||lastFresh<0||now<lastFresh||now-lastFresh>STATS_MAX_AGE_MS||
            (status!=Status.CONGESTED&&status!=Status.AUDIO_DROPS)||
-           (lastRequest>=0&&!elapsed(now,lastRequest,REQUEST_COOLDOWN_MS))||currentVideoBps<=MIN_VIDEO_BPS)return 0;
+           (lastRequest>=0&&!elapsed(now,lastRequest,REQUEST_COOLDOWN_MS))||currentVideoBps<=minimumVideoBps)return 0;
         long proposed=(currentVideoBps*3L/4L)/100_000L*100_000L;
-        return (int)Math.max(MIN_VIDEO_BPS,Math.min((long)currentVideoBps-1,proposed));
+        return (int)Math.max(minimumVideoBps,Math.min((long)currentVideoBps-1,proposed));
     }
     void requested(long now){if(now>=lastPoll)lastRequest=now;}
     void codecUnavailable(){unavailable=true;}

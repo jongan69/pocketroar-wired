@@ -494,6 +494,11 @@ final class StreamSession {
         if (phoneCamera != null && !phoneCamera.readyNow()) {
             reset("Phone camera preview is no longer ready. Connect source again."); return;
         }
+        // A preview may have been prepared for a different destination.
+        if (mode == StreamPolicy.Mode.YOUTUBE && configuredBitrate < StreamPolicy.videoFloor(mode)) {
+            put("YouTube needs at least 3 Mb/s for 720p30. Stop and reconnect the source with YouTube selected.");
+            return;
+        }
         activeMode=mode;
         state = State.CONNECTING;
         everSent = false;
@@ -501,7 +506,7 @@ final class StreamSession {
         monitorSummary="";
         queueBytes = -1;
         queueStatsAt = -1;
-        networkPressure = new NetworkPressureMonitor();
+        networkPressure = new NetworkPressureMonitor(mode);
         requestedBitrate = configuredBitrate;
         requestedFps = StreamPolicy.FPS;
         sessionDiagnostics = new SessionDiagnostics(android.os.SystemClock.elapsedRealtime(), requestedBitrate, requestedFps);
@@ -511,7 +516,7 @@ final class StreamSession {
             ? new AdaptiveVideoBitrate(configuredBitrate) : null;
         // Normal video-only policy is also eligible on an explicitly selected private
         // lab endpoint with the distinct aggressive experiment disabled.
-        publicAbr = normalAdaptive && controller==null ? new PublicAdaptiveVideoBitrate(configuredBitrate) : null;
+        publicAbr = normalAdaptive && controller==null ? new PublicAdaptiveVideoBitrate(configuredBitrate, mode) : null;
         framePressure = controller == null ? null : new AdaptiveFramePressure();
         put("Connecting. Not live yet.");
         controls();

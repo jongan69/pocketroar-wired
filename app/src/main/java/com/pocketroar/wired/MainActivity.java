@@ -335,7 +335,7 @@ public final class MainActivity extends ComponentActivity {
         outputOrientation.setSelection(StreamPolicy.Output.LANDSCAPE.ordinal());
         options.addView(section("STREAM ORIENTATION"));
         options.addView(outputOrientation);
-        quality = spinner(new String[]{"720p30 · 2.5 Mb/s","720p30 · 3.5 Mb/s","720p30 · 4.5 Mb/s"});
+        quality = spinner(StreamPolicy.qualityLabels(selectedDestination().mode()));
         quality.setSelection(1);
         options.addView(section("VIDEO QUALITY"));
         options.addView(quality);
@@ -753,6 +753,9 @@ public final class MainActivity extends ComponentActivity {
         DestinationProfile profile = selectedDestination();
         StreamPolicy.Mode selected = profile.mode();
         if (loadedDestination == selected) return; // layout callbacks must not discard an edited key
+        int preset = quality.getSelectedItemPosition();
+        studio.setChoices(quality, StreamPolicy.qualityLabels(selected));
+        quality.setSelection(preset < 0 ? 1 : preset);
         loadedDestination = null;
         platformNote.setText(profile.note());
         if (selected == StreamPolicy.Mode.KICK) platformNote.setText(getString(R.string.kick_draft_platform_note) + " Public Kick chat is read-only in Studio.");
@@ -911,7 +914,7 @@ public final class MainActivity extends ComponentActivity {
         Bitmap graphic=overlayMode==0?null:overlayMode==1?brandMark():chosenImage.copy(Bitmap.Config.ARGB_8888,false);
         streamService.session().prepare(new StreamSession.Config(selectedSource,synthetic,recover,
             recover && labAvailable && PhoneFallbackBetaPolicy.allowedDestination(BuildConfig.WIRED_OWNER_PHONE_FALLBACK,mode()) && phoneFallback.isChecked(),output,
-            StreamPolicy.bitrate(quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
+            StreamPolicy.bitrate(mode(),quality.getSelectedItemPosition()),graphic),previewOwner,preview.getHolder().getSurface(),preview.getWidth(),preview.getHeight());
     }
 
     /** Route the existing AudioRecord, not the encoder/stream. USB enumeration may lag video. */

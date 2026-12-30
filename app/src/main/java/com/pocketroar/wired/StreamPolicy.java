@@ -31,6 +31,25 @@ final class StreamPolicy {
 
     private StreamPolicy() {}
 
+    static final int DEFAULT_VIDEO_FLOOR = 800_000;
+
+    // YouTube's 720p30 H.264 encoder settings specify a 3 Mb/s minimum.
+    // https://support.google.com/youtube/answer/2853702
+    static int videoFloor(Mode mode) {
+        return mode == Mode.YOUTUBE ? 3_000_000 : DEFAULT_VIDEO_FLOOR;
+    }
+
+    static int bitrate(Mode mode, int preset) {
+        return Math.max(videoFloor(mode), bitrate(preset));
+    }
+
+    static String[] qualityLabels(Mode mode) {
+        String[] labels = new String[3];
+        for (int i = 0; i < labels.length; i++)
+            labels[i] = String.format(Locale.ROOT, "720p30 · %.1f Mb/s", bitrate(mode, i) / 1_000_000.0);
+        return labels;
+    }
+
     static int bitrate(int preset) {
         return switch (preset) {
             case 0 -> 2_500_000;

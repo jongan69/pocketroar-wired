@@ -7,14 +7,14 @@ package com.pocketroar.wired;
  * A target is requested only after fresh evidence; it is not verified codec output.
  */
 final class PublicAdaptiveVideoBitrate {
-    static final int MIN_VIDEO_BPS = 800_000;
+    static final int MIN_VIDEO_BPS = StreamPolicy.DEFAULT_VIDEO_FLOOR;
     private static final long MAX_STATS_AGE_MS = 3_000;
     private static final long PRESSURE_MS = 1_500;
     private static final long STEP_DOWN_COOLDOWN_MS = 5_000;
     private static final long RECOVERY_MS = 15_000;
     private static final int RATE_STEP = 100_000;
 
-    private final int ceiling;
+    private final int ceiling, minimumVideoBps;
     private int target, pending;
     private boolean unavailable;
     private long lastSample = -1, lastPoll = -1, lastRequest = -1;
@@ -27,8 +27,11 @@ final class PublicAdaptiveVideoBitrate {
     private record WireInterval(long start,long end,long bps) {}
     private final java.util.ArrayDeque<WireInterval> cleanWire = new java.util.ArrayDeque<>();
 
-    PublicAdaptiveVideoBitrate(int ceiling) {
-        if (ceiling < MIN_VIDEO_BPS || ceiling > StreamPolicy.bitrate(2))
+    PublicAdaptiveVideoBitrate(int ceiling) { this(ceiling, null); }
+
+    PublicAdaptiveVideoBitrate(int ceiling, StreamPolicy.Mode mode) {
+        minimumVideoBps = StreamPolicy.videoFloor(mode);
+        if (ceiling < minimumVideoBps || ceiling > StreamPolicy.bitrate(2))
             throw new IllegalArgumentException("Invalid adaptive video ceiling");
         this.ceiling = target = ceiling;
     }
@@ -107,10 +110,10 @@ final class PublicAdaptiveVideoBitrate {
             resetEvidence();
         }
 
-        if (target > MIN_VIDEO_BPS && elapsed(sampleAt, pressureSince, PRESSURE_MS) &&
+        if (target > minimumVideoBps && elapsed(sampleAt, pressureSince, PRESSURE_MS) &&
             (lastRequest < 0 || elapsed(now, lastRequest, STEP_DOWN_COOLDOWN_MS))) {
             long reduced = (target * 3L / 4 / RATE_STEP) * RATE_STEP;
-            return pending = (int) Math.max(MIN_VIDEO_BPS, reduced);
+            return pending = (int) Math.max(minimumVideoBps, reduced);
         }
         if (target < ceiling && nearBudgetWindow(sampleAt,wireBudget) &&
             (lastRequest < 0 || elapsed(now, lastRequest, RECOVERY_MS))) {

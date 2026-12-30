@@ -124,6 +124,11 @@ final class StudioUi {
         spinner.setPopupBackgroundDrawable(shape(PANEL, 10, STROKE));
         spinner.setDropDownVerticalOffset(dp(4));
         spinner.setDropDownWidth(ViewGroup.LayoutParams.MATCH_PARENT);
+        setChoices(spinner, choices);
+        return spinner;
+    }
+
+    void setChoices(Spinner spinner, String[] choices) {
         spinner.setAdapter(new ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, choices) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 return option(position, convertView, false);
@@ -145,7 +150,6 @@ final class StudioUi {
                 return result;
             }
         });
-        return spinner;
     }
 
     FrameLayout monitor(SurfaceView preview) { return monitor(preview, () -> StreamPolicy.Output.LANDSCAPE); }
