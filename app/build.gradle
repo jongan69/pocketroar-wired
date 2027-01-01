@@ -96,7 +96,7 @@ dependencies {
   implementation files('libs/UVCAndroid-sony-bulk-patched.aar')
   runtimeOnly 'androidx.core:core:1.13.1'
   runtimeOnly 'androidx.legacy:legacy-support-v4:1.0.0'
-  runtimeOnly 'androidx.appcompat:appcompat:1.6.1'
+  runtimeOnly 'androidx.appcompat:appcompat:1.8.0'
   runtimeOnly 'androidx.annotation:annotation:1.8.0'
   runtimeOnly 'cn.hutool:hutool-core:5.8.35'
   testImplementation 'junit:junit:4.13.2'
