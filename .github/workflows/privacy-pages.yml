@@ -26,7 +26,7 @@ jobs:
       - name: Record exact policy content hash
         id: policy
         run: echo "sha256=$(sha256sum site/privacy/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
         with:
           path: site/privacy
   deploy:
